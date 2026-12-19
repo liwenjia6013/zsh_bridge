@@ -1,0 +1,5 @@
+paho-mqtt>=2.1
+requests>=2.31
+tinytuya>=1.15
+PyYAML>=6.0
+cryptography>=41.0

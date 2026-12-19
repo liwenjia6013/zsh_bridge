@@ -1,0 +1,9 @@
+secrets.env
+config/secrets.env
+config/config.yaml
+test-config/
+mosquitto/data/
+__pycache__/
+.venv/
+*.pyc
+*.tar.gz
