@@ -23,7 +23,8 @@ services:
       - TZ=Asia/Shanghai
       - CONFIG_DIR=/config
     volumes:
-      - ./config:/config:ro
+      # 可写挂载：Web 控制台需要保存 config.yaml（原子替换 + config.yaml.bak）
+      - ./config:/config
     # 若 NAS 采用多网段/桥接网络，确保容器能访问网关 IP（config.yaml 里的 gateway.host）
 
 # Home Assistant 是你 NAS 上已有的容器，不在本文件里；

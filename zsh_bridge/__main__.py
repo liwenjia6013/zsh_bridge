@@ -35,7 +35,8 @@ def main() -> int:
 
     gw = Gateway(cfg["gateway"]["host"], sec["gw_user"], sec["gw_pass"])
     tuya = None
-    if any(d["transport"] == "tuya" for d in cfg["devices"]) and sec["gw_local_key"]:
+    # 有 localKey 就创建：设备表为空 / 还没有 Tuya 设备时也要能扫描 Zigbee 子设备。
+    if sec["gw_local_key"]:
         tuya = TuyaLocal(sec["gw_dev"], cfg["gateway"]["host"], sec["gw_local_key"])
     core = Core(cfg, gw, tuya)
 
@@ -46,7 +47,7 @@ def main() -> int:
     ha.start()
     bemfa.start()
 
-    ui = WebUI(cfg, core, gw, tuya, ha, bemfa)
+    ui = WebUI(cfg, core, gw, tuya, ha, bemfa, config_dir=config_dir)
     ui.start()
 
     stop = False

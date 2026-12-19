@@ -57,13 +57,25 @@ docker compose logs -f zsh-bridge
 http://<NAS-IP>:8080/          （本机 docker 测试: http://127.0.0.1:8080/）
 ```
 
-页面 3 秒自动刷新，内容：
-- **链路状态卡片**：中枢网关是否登录（含最近登录时间）、本地 MQTT 是否连接 + discovery 实体数、巴法云（小爱/米家）是否连接 + 订阅主题数、涂鸦本地轮询、KNX 轮询（最近查询的模块）、设备总数与运行时长
-- **设备与状态表**：每台设备的 aid / 名称 / 类型 / 通道（KNX 模块号 或 Tuya 本地 cid）/ 实时状态 JSON；带**开 / 关**按钮和**设温**输入（直接走真实控制链路）
-- **巴法云主题表**：主题、绑定设备、kind、dp、最近一条消息值
-- **运行日志**：最近 150 条日志（环形缓冲）
+页面是单文件内嵌 CSS/JS（无外链依赖），5 个视图用 hash 路由：
 
-接口（可脚本化）：`GET /api/status` 返回 JSON 状态；`POST /api/cmd` body `{"aid":"ac1","dp":"2","value":"26"}` 执行控制。
+- `#/overview` **现状**：5 条链路状态（中枢网关 / 本地 MQTT / 巴法云 / 涂鸦本地 Zigbee / KNX 轮询）、设备卡（开 / 关、设温、窗帘）、类型筛选、运行日志（全部 / 警告以上、复制、仅贴底时自动滚动）。设备卡 3 秒刷新，不覆盖正在编辑的输入。
+- `#/scan` **扫描设备**（按需，不在轮询里）：`loadModules` 列出网关 KNX 模块，`subdev_query().data.online` 列出已接入的 Zigbee 子设备并逐 cid 读 dps；标出已桥接 / 未桥接，可带入桥接设置。只读，不配网、不扫 KNX 总线；KNX 在线状态无字段时显示“未知”。
+- `#/bridges` **桥接设置**：`config.devices` 增删改，含 KNX 映射、Zigbee cid/dp、校验与撤销。
+- `#/bemfa` **巴法云主题**：`bemfa.topics` 增删改，主题名后缀 / kind 不一致会提示。
+- `#/settings` **参数设置**：10 个白名单参数（gateway.host / gateway.poll_interval / tuya.poll_interval / web.port / mqtt.host / mqtt.port / mqtt.base_topic / mqtt.discovery_prefix / bemfa.server / bemfa.port）；凭据只读，不显示也不可改。
+
+接口（可脚本化）：
+- `GET /api/status`（旧接口不变）；`POST /api/cmd` body `{"aid":"ac1","dp":"2","value":"26"}` 执行控制（旧接口不变）。
+- `GET /api/scan` 读最新扫描快照（不触发扫描）；`POST /api/scan` 触发扫描（202；运行中重复 POST 返回当前快照）。状态 `idle / running / done / partial / error`，结果只在内存，重启清空。
+- `GET /api/config` 读原始 `config.yaml` 的 `params / devices / topics / rev / writable / shadowed`；`POST /api/config` body `{"section":"params|devices|topics","rev":"<sha256>","data":...}`。`rev` 过期 409，字段校验 400，只读 / IO 错误 500；`params` 结构的嵌套形状同 config.yaml。
+
+**Web 保存 config.yaml 的行为**（桥接 / 主题 / 参数三页）：
+- 只写白名单字段，不碰 `secrets.env`；保存成功返回新 `rev` 与 `restart_required: true`。**保存后需重启容器生效**，页面不会自动重启。
+- 原子写：同目录临时文件 + fsync + 旧文件备份 `config.yaml.bak` + `os.replace`。YAML 注释与排版会丢失（有 `.bak` 备份）。
+- 需要可写挂载：`docker-compose.yml` 里必须是 `./config:/config`（不要 `:ro`）；只读挂载时保存返回 `readonly`，页面提示怎么改。
+- 环境变量或 secrets.env 中的 `GW_HOST` / `MQTT_HOST` / `MQTT_PORT` 覆盖同名 config 字段时，`/api/config` 的 `shadowed` 会给出提示。
+- `web.port` 改后需同步 compose 的 ports 映射；改 `mqtt.base_topic` / `discovery_prefix` / aid 会影响 HA 实体 topic，保存前有提示。
 
 > 仅内网使用，没有登录鉴权（和原 ESP32 配置页一样）。需要对外暴露请自行加反向代理 + 认证。
 
@@ -130,9 +142,9 @@ devices:
 
 - **KNX 设备**：有 `knx:` 段即为本地 HTTP 直控；`module` 用于状态轮询。
 - **Zigbee 设备**：`cid` + `dp`，走网关 6668 本地协议；`type: curtain` 时 `dp` 填 `"1"`（值 open/close/stop）。
-- **改设备表只改 `config.yaml` 重启容器，不需要重建镜像。**
-- 设备表从哪来：网关导出（`loadModules` 拿模块列表、`exportConfig` 拿 KNX 地址）；`config.example.yaml` 是占位示例。
-- `config/config.yaml`（你的实际配置，含内网地址/cid 等）在 `.gitignore` 中，**不入库**。
+- **改设备表可手改 `config.yaml`，也可用 Web 控制台（`#/bridges` / `#/bemfa` / `#/settings`）；都要重启容器生效，不需要重建镜像。** Web 保存会丢 YAML 注释（自动备份 `config.yaml.bak`）且要求 compose 的 config 挂载可写（`./config:/config`）。
+- 设备表从哪来：网关导出（`loadModules` 拿模块列表、`exportConfig` 拿 KNX 地址）；`config.example.yaml` 是占位示例。Web 的 `#/scan` 可以按需扫描网关当前在线的 Zigbee 子设备与 KNX 模块并标出未桥接。
+- `config/config.yaml`（你的实际配置，含内网地址/cid 等）在 `.gitignore` 中，**不入库**；`config/config.yaml.bak` 与临时文件也已忽略。
 
 ### config/secrets.env（凭据，**不进镜像、不进 git**）
 
@@ -239,7 +251,9 @@ zsh_bridge/
   core.py       状态缓存、命令路由、轮询
   ha_mqtt.py    HA discovery + zhsh/<aid>/* 命令/状态
   bemfa.py      巴法云 MQTT（小爱/米家入口）
-  webui.py      Web 控制台（8080）：状态总览/设备控制/主题表/日志（/api/status、/api/cmd）
+  webui.py      Web 控制台（8080）：5 视图单页 + /api/status /api/cmd /api/scan /api/config
+  config_store.py config.yaml 白名单校验、rev 冲突、原子写与 config.yaml.bak
+  scanner.py    按需扫描（KNX loadModules + Zigbee subdev_query）
   zlog.py       内存日志环形缓冲
   __main__.py   入口
 tools/probe.py              Zigbee 子设备发现/试控工具

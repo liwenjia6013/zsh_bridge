@@ -1,6 +1,8 @@
 secrets.env
 config/secrets.env
 config/config.yaml
+config/config.yaml.bak
+config/.config.yaml.*
 test-config/
 mosquitto/data/
 __pycache__/
