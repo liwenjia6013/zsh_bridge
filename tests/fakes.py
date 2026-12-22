@@ -1,7 +1,11 @@
 """Fake Gateway / TuyaLocal used by the HA 2026.8.3 integration tests."""
 from __future__ import annotations
 
-from custom_components.zsh_bridge.gateway import GatewayAuthError, GatewayConnectionError
+from custom_components.zsh_bridge.gateway import (
+    GatewayAuthError,
+    GatewayConnectionError,
+    parse_load_modules_data,
+)
 
 
 class FakeSession:
@@ -37,6 +41,12 @@ class FakeGateway:
         self.raise_auth = False
         self.raise_conn = False
         self.control_ok = True
+        # --- docs/design-scan2.md loadModules behaviour (fully controllable) ---
+        self.load_modules_data: list[dict] = []
+        self.load_modules_calls = 0
+        self.load_modules_failures = 0      # first N calls return ok=False
+        self.load_modules_always_fail = False
+        self.load_modules_error = "loadModules 请求失败"
         FakeGateway.instances.append(self)
 
     # config flow validation
@@ -63,6 +73,18 @@ class FakeGateway:
     def control_knx(self, addr, dtype, value):
         self.control_calls.append((addr, dtype, value))
         return self.control_ok
+
+    def load_modules_detailed(self):
+        self.load_modules_calls += 1
+        if (
+            self.load_modules_always_fail
+            or self.load_modules_calls <= self.load_modules_failures
+        ):
+            return False, [], self.load_modules_error
+        mods, err = parse_load_modules_data(self.load_modules_data)
+        if err:
+            return False, [], err
+        return True, mods, None
 
 
 class FakeTuya:

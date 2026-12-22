@@ -170,7 +170,12 @@ async def test_real_data_scan_select_all_add_and_reload(hass, fakes):
     assert ph["online"] == "15"
     assert ph["cids"] == "16"
     assert ph["configured"] == "1"
-    assert ph["channels"] == "26"
+    assert ph["load_zigbee"] == "0"
+    assert ph["light_total"] == "26"
+    assert ph["curtain_total"] == "0"
+    assert ph["light_addable"] == "25"
+    assert ph["light_added"] == "1"
+    assert ph["curtain_addable"] == "0"
     assert ph["addable"] == "25"
     assert ph["added"] == "1"
     assert "dps 读取失败 4 个 cid：" in ph["issues"]
@@ -194,7 +199,8 @@ async def test_real_data_scan_select_all_add_and_reload(hass, fakes):
     sel_all = result["data_schema"].schema[fields["select_all"]]
     assert sel_all.selector_type == "boolean"
     sp = result["description_placeholders"]
-    assert sp["addable"] == "25" and sp["added"] == "1"
+    assert sp["light_addable"] == "25" and sp["added"] == "1"
+    assert sp["curtain_addable"] == "0"
     assert "a4c1389f8a38d578 · dp25 → sfdd灯（sfdd_deng）" in sp["added_list"]
     assert "a4c1389f8a38d578:24" in [o["value"] for o in opts]
 
@@ -252,7 +258,8 @@ async def test_real_data_scan_select_all_add_and_reload(hass, fakes):
     fid2, result = await _scan_to_result(hass, entry)
     assert result["step_id"] == "scan_all_added"
     assert result["menu_options"] == ["scan", "init"]
-    assert result["description_placeholders"]["channels"] == "26"
+    assert result["description_placeholders"]["light_total"] == "26"
+    assert result["description_placeholders"]["curtain_total"] == "0"
     assert result["description_placeholders"]["added"] == "26"
 
 
@@ -299,7 +306,7 @@ async def test_scan_retries_subdev_three_times_with_sleep(hass, fakes, monkeypat
     assert outcome.subdev_attempts == 3
     assert sleeps == [1.5, 1.5]
     assert outcome.online_cids == ["c1"]
-    assert outcome.channels == [{"cid": "c1", "dp": "24"}]
+    assert outcome.channels == [{"kind": "light", "cid": "c1", "dp": "24", "type_label": None}]
 
 
 async def test_scan_subdev_all_fail_partial_from_configured_cid(hass, fakes, monkeypatch):
@@ -317,8 +324,9 @@ async def test_scan_subdev_all_fail_partial_from_configured_cid(hass, fakes, mon
     assert outcome.subdev_error == "subdev_query 无响应"
     assert outcome.online_cids == []
     assert outcome.cids == ["known"]
-    assert outcome.addable == [{"cid": "known", "dp": "24"}]
-    assert outcome.added == [{"cid": "known", "dp": "25", "aid": "x", "name": "x"}]
+    assert outcome.addable == [{"kind": "light", "cid": "known", "dp": "24", "type_label": None}]
+    assert outcome.added == [{"kind": "light", "cid": "known", "dp": "25", "type_label": None,
+                              "aid": "x", "name": "x"}]
 
 
 async def test_scan_subdev_all_fail_no_candidate_goes_error(hass, fakes, monkeypatch):
@@ -336,7 +344,7 @@ async def test_scan_subdev_all_fail_no_candidate_goes_error(hass, fakes, monkeyp
     fid, result = await _scan_to_result(hass, entry)
     assert result["step_id"] == "scan_error"
     assert result["menu_options"] == ["scan", "init"]
-    assert result["description_placeholders"]["error"] == "subdev_query 无响应"
+    assert result["description_placeholders"]["error"] == "subdev_query: subdev_query 无响应（已重试 3 次）"
 
 
 async def test_scan_empty_when_no_relay_channels(hass, fakes, monkeypatch):
@@ -434,7 +442,7 @@ async def test_scan_select_validation_no_selection_invalid_stale(hass, fakes):
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "scan_select"
     assert result["errors"]["base"] == "stale_selection"
-    assert result["description_placeholders"]["addable"] == "0"
+    assert result["description_placeholders"]["light_addable"] == "0"
     # refreshed options (none left)
     channels_key = next(k for k in result["data_schema"].schema
                         if getattr(k, "schema", None) == "channels")

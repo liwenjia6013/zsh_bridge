@@ -192,32 +192,32 @@
       },
       "scan_result": {
         "title": "Scan complete: addable channels found",
-        "description": "Scan complete — {online} online nodes, {cids} scanned cids ({configured} configured cids looked up); {channels} relay channels: {addable} not added, {added} already added.\n\n{issues}\n\nChoose “Select channels to add…” or scan again.",
+        "description": "Scan complete — loadModules Zigbee {load_zigbee}; online nodes {online}; scanned cids {cids} (configured lookup {configured}).\nLight channels {light_total}: {light_addable} addable, {light_added} already added.\nCurtain motors {curtain_total}: {curtain_addable} addable, {curtain_added} already added.\n\n{issues}\n\nChoose “Select lights / curtains to add…” or scan again.",
         "menu_options": {
-          "scan_select": "Select channels to add…",
+          "scan_select": "Select lights / curtains to add…",
           "scan": "Scan again",
           "init": "Back to Options menu"
         }
       },
       "scan_select": {
         "title": "Select lights to add",
-        "description": "About to add {addable} light device records: one per channel, type=light, dp=state_dp=channel, aid generated automatically.\nSaved immediately and the integration reloads automatically (no HA restart).\n\n{issues}\n\nAlready added (cannot be added again, {added}):\n{added_list}\n\nMultiple channels on the same node → several aids with the same cid is normal.",
+        "description": "About to add {light_addable} light + {curtain_addable} curtain device records:\nLight channels: one light per channel, dp=state_dp=channel; curtain motors: one curtain each, dp=state_dp=1.\naid is generated automatically. Saved immediately and the integration reloads automatically (no HA restart).\n\n{issues}\n\nAlready added (cannot be added again, {added}):\n{added_list}\n\nMultiple channels on the same node → several aids with the same cid is normal.",
         "data": {
-          "channels": "Channels to add (multi-select)",
-          "select_all": "Select all: add every channel not yet added (ignores the selection above)"
+          "channels": "Candidates to add (light channels + curtain motors, multi-select)",
+          "select_all": "Select all: add every light channel and curtain motor not yet added (ignores the selection above)"
         }
       },
       "scan_empty": {
-        "title": "Scan complete: no relay channels found",
-        "description": "Scanned {cids} cids; no dp24–27 channels in dps.\n{issues}",
+        "title": "Scan complete: no addable candidates found",
+        "description": "Scanned {cids} cids; no addable light channels or curtain motors found.\n{issues}",
         "menu_options": {
           "scan": "Scan again",
           "init": "Back to Options menu"
         }
       },
       "scan_all_added": {
-        "title": "Scan complete: no channels to add",
-        "description": "Found {channels} relay channels, all already added ({added}). Use Devices to make changes.\n{issues}",
+        "title": "Scan complete: no candidates to add",
+        "description": "Found {light_total} light channels and {curtain_total} curtain motors, all already added ({added} devices in total). Use Devices to make changes.\n{issues}",
         "menu_options": {
           "scan": "Scan again",
           "init": "Back to Options menu"
@@ -225,7 +225,7 @@
       },
       "scan_error": {
         "title": "Scan failed",
-        "description": "Could not get the online device list: {error} (retried 3 times); the configured-cid fallback found no addable channels either. Try scanning again later.",
+        "description": "Scan found no addable candidates: at least one scan source failed: {error}. Try scanning again later.",
         "menu_options": {
           "scan": "Scan again",
           "init": "Back to Options menu"
@@ -277,7 +277,7 @@
       "stale_selection": "The device list just changed: some selected channels were already added. The selectable list has been refreshed; please confirm again."
     },
     "progress": {
-      "scanning": "Scanning the gateway's Zigbee sub-devices… Reading the online device list (retrying on failure) and reading dps per cid; up to about 60 seconds."
+      "scanning": "Scanning the gateway's Zigbee sub-devices… Reading the loadModules Zigbee list (retrying on failure) and the online device list (retrying on failure), then reading dps per cid; up to about 60 seconds."
     }
   }
 }

@@ -192,32 +192,32 @@
       },
       "scan_result": {
         "title": "扫描完成：发现可添加的通道",
-        "description": "扫描完成 — 在线节点 {online} 个，扫描 cid {cids} 个（其中已配置补查 {configured} 个）；继电器通道 {channels} 个：未添加 {addable} 个，已添加 {added} 个。\n\n{issues}\n\n点「选择要添加的通道…」勾选；或重新扫描。",
+        "description": "扫描完成 — loadModules Zigbee {load_zigbee} 个；在线节点 {online} 个；扫描 cid {cids} 个（已配置补查 {configured} 个）。\n灯通道 {light_total} 个：可添加 {light_addable} 个，已添加 {light_added} 个。\n开合帘电机 {curtain_total} 个：可添加 {curtain_addable} 个，已添加 {curtain_added} 个。\n\n{issues}\n\n点「选择要添加的灯 / 窗帘…」勾选；或重新扫描。",
         "menu_options": {
-          "scan_select": "选择要添加的通道…",
+          "scan_select": "选择要添加的灯 / 窗帘…",
           "scan": "重新扫描",
           "init": "返回 Options 菜单"
         }
       },
       "scan_select": {
         "title": "选择要添加的灯",
-        "description": "将新增 {addable} 条 light 设备记录：每通道一条，type=light，dp=state_dp=通道号，aid 自动生成。\n保存后立即写入设备表并自动重载（不需要重启 HA）。\n\n{issues}\n\n已添加（不可重复添加，{added} 个）：\n{added_list}\n\n同一节点多通道 → 同一 cid 多个 aid，属正常。",
+        "description": "将新增 {light_addable} 条 light + {curtain_addable} 条 curtain 设备记录：\n灯通道：每通道一条 light，dp=state_dp=通道号；开合帘电机：每台一条 curtain，dp=state_dp=1。\naid 自动生成。保存后立即写入设备表并自动重载（不需要重启 HA）。\n\n{issues}\n\n已添加（不可重复添加，{added} 条）：\n{added_list}\n\n同一节点多通道 → 同一 cid 多个 aid，属正常。",
         "data": {
-          "channels": "要添加的通道（可多选）",
-          "select_all": "全选：添加全部未添加的通道（勾选后忽略上面的选择）"
+          "channels": "要添加的候选（灯通道 + 开合帘电机，可多选）",
+          "select_all": "全选：添加全部未添加的灯通道与开合帘电机（勾选后忽略上面的选择）"
         }
       },
       "scan_empty": {
-        "title": "扫描完成：没有发现继电器通道",
-        "description": "扫描了 {cids} 个 cid，dps 里没有 dp24–27 通道。\n{issues}",
+        "title": "扫描完成：没有发现可添加的候选",
+        "description": "扫描了 {cids} 个 cid，没有发现可添加的灯通道或开合帘电机。\n{issues}",
         "menu_options": {
           "scan": "重新扫描",
           "init": "返回 Options 菜单"
         }
       },
       "scan_all_added": {
-        "title": "扫描完成：没有可添加的通道",
-        "description": "发现 {channels} 个继电器通道，全部已添加（{added} 个）。如需改动请到「设备表」。\n{issues}",
+        "title": "扫描完成：没有可添加的候选",
+        "description": "发现灯通道 {light_total} 个、开合帘电机 {curtain_total} 个，全部已添加（共 {added} 条设备）。如需改动请到「设备表」。\n{issues}",
         "menu_options": {
           "scan": "重新扫描",
           "init": "返回 Options 菜单"
@@ -225,7 +225,7 @@
       },
       "scan_error": {
         "title": "扫描失败",
-        "description": "没有拿到在线设备列表：{error}（已重试 3 次）；已配置 cid 的补查也没有发现可添加的通道。请稍后重新扫描。",
+        "description": "扫描没有拿到可添加的候选，至少一个扫描源读取失败：{error}。请稍后重新扫描。",
         "menu_options": {
           "scan": "重新扫描",
           "init": "返回 Options 菜单"
@@ -277,7 +277,7 @@
       "stale_selection": "设备表刚刚变化：所选的通道里有的已被添加，已刷新可选列表，请重新确认。"
     },
     "progress": {
-      "scanning": "正在扫描网关的 Zigbee 子设备… 读取在线设备列表（失败会重试）并逐个 cid 读 dps，最多约 60 秒。"
+      "scanning": "正在扫描网关的 Zigbee 子设备… 读取 loadModules 的 Zigbee 名单（失败会重试）与在线设备列表（失败会重试），再逐个 cid 读 dps，最多约 60 秒。"
     }
   }
 }

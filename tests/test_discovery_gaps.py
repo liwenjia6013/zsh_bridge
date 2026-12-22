@@ -78,8 +78,9 @@ def _flat(d, pre=""):
 
 def test_discovery_contract_static():
     src = (COMP / "discovery.py").read_text()
-    for needle in ("query_knx", "control_knx", "load_modules", "set_dp", "paho", "bemfa"):
+    for needle in ("query_knx", "control_knx", "set_dp", "paho", "bemfa"):
         assert needle not in src
+    assert "load_modules_detailed" in src
     assert "normalize_device" in (COMP / "config_flow.py").read_text()
     manifest = json.loads((COMP / "manifest.json").read_text())
     assert manifest["requirements"] == ["tinytuya==1.22.0"]
@@ -104,8 +105,8 @@ def test_scan_translation_contract():
     assert en["options"]["step"]["init"]["menu_options"]["scan"]
     assert zsteps["scan_result"]["title"] == "扫描完成：发现可添加的通道"
     assert zsteps["scan_select"]["title"] == "选择要添加的灯"
-    assert zsteps["scan_empty"]["title"] == "扫描完成：没有发现继电器通道"
-    assert zsteps["scan_all_added"]["title"] == "扫描完成：没有可添加的通道"
+    assert zsteps["scan_empty"]["title"] == "扫描完成：没有发现可添加的候选"
+    assert zsteps["scan_all_added"]["title"] == "扫描完成：没有可添加的候选"
     assert zsteps["scan_error"]["title"] == "扫描失败"
     assert zsteps["scan_busy"]["title"] == "已有扫描在进行中"
     assert zsteps["scan_no_tuya"]["title"] == "未配置 Zigbee 网关"
@@ -114,15 +115,16 @@ def test_scan_translation_contract():
         assert zsteps[title]["title"] and en["options"]["step"][title]["title"]
 
     assert "正在扫描网关的 Zigbee 子设备" in zh["options"]["progress"]["scanning"]
+    assert "loadModules" in zh["options"]["progress"]["scanning"]
     assert "最多约 60 秒" in zh["options"]["progress"]["scanning"]
     assert "同一节点多通道 → 同一 cid 多个 aid，属正常。" in zsteps["scan_select"]["description"]
-    assert "已添加（不可重复添加，{added} 个）" in zsteps["scan_select"]["description"]
+    assert "已添加（不可重复添加，{added} 条）" in zsteps["scan_select"]["description"]
     assert set(zsteps["scan_select"]["data"]) == {"channels", "select_all"}
-    assert zsteps["scan_select"]["data"]["channels"] == "要添加的通道（可多选）"
-    assert "全选：添加全部未添加的通道" in zsteps["scan_select"]["data"]["select_all"]
-    assert zsteps["scan_empty"]["description"].find("dp24–27") >= 0
+    assert zsteps["scan_select"]["data"]["channels"] == "要添加的候选（灯通道 + 开合帘电机，可多选）"
+    assert "全选：添加全部未添加的灯通道与开合帘电机" in zsteps["scan_select"]["data"]["select_all"]
+    assert "灯通道" in zsteps["scan_empty"]["description"] and "开合帘电机" in zsteps["scan_empty"]["description"]
     assert "全部已添加" in zsteps["scan_all_added"]["description"]
-    assert "已重试 3 次" in zsteps["scan_error"]["description"]
+    assert "至少一个扫描源读取失败" in zsteps["scan_error"]["description"]
     assert "GW_DEV" in zsteps["scan_no_tuya"]["description"]
     assert "localKey" in zsteps["scan_no_tuya"]["description"]
     assert "已有扫描在进行中" in zsteps["scan_busy"]["title"]
@@ -250,7 +252,8 @@ async def test_real_data_scan_outcome_details(hass, fakes):
     assert outcome.channels == sorted(outcome.channels,
                                       key=lambda c: (c["cid"], int(c["dp"])))
     assert len(outcome.addable) == 25
-    assert outcome.added == [{"cid": SFDD_CID, "dp": "25",
+    assert outcome.added == [{"kind": "light", "cid": SFDD_CID, "dp": "25",
+                              "type_label": None,
                               "aid": "sfdd_deng", "name": "sfdd灯"}]
     assert sorted(outcome.failed) == ["bad-1", "bad-2", "bad-3", "bad-4"]
     assert set(outcome.failed.values()) == {"dps 读取失败"}
@@ -300,8 +303,9 @@ def test_is_added_uses_dp_or_state_dp_any_type():
     assert discovery.is_added(devs, "cidZ", "24") is False
     addable, added = discovery.split_channels(
         [{"cid": "cidX", "dp": "24"}, {"cid": "cidY", "dp": "26"}], devs)
-    assert addable == [{"cid": "cidY", "dp": "26"}]
-    assert added == [{"cid": "cidX", "dp": "24", "aid": "c", "name": ""}]
+    assert addable == [{"kind": "light", "cid": "cidY", "dp": "26", "type_label": None}]
+    assert added == [{"kind": "light", "cid": "cidX", "dp": "24", "type_label": None,
+                      "aid": "c", "name": ""}]
 
 
 async def test_deadline_budget_blocks_missing_cid_retry(hass, fakes, monkeypatch):
@@ -505,7 +509,7 @@ async def test_select_all_stale_refresh_and_reconfirm(hass, fakes):
     )
     assert r["type"] is FlowResultType.FORM
     assert r["errors"]["base"] == "stale_selection"
-    assert r["description_placeholders"]["addable"] == "24"
+    assert r["description_placeholders"]["light_addable"] == "24"
     _, sel = _selector(r["data_schema"], "channels")
     assert len(sel.config["options"]) == 24
     assert "169fd3c47d:24" not in [o["value"] for o in sel.config["options"]]

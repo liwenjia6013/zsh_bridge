@@ -54,12 +54,15 @@ zsh_bridge 是一个 **Home Assistant 自定义集成**（HACS 可装，`custom_
 1. **轮询参数**：`gateway_poll_interval`（默认 8s）、`tuya_poll_interval`（默认 20s）；保存后自动 reload。
 2. **设备表**：选设备编辑 / `➕ 新增设备…`；KNX 映射是多行 YAML 文本框；可改 name / 映射 / 类型，
    **aid 创建后不可改**；删除要确认。改完自动 reload（不用重启 HA）。
-3. **扫描网关设备**：只读扫描网关已接入的 Zigbee 子设备（`subdev_query`，无响应自动重试 3 次；
-   并把 `options.devices` 里已配置的 cid 也补查一遍）→ 读每个 cid 的 dps → 列出 **dp24–27**
-   继电器通道。已添加的 `(cid, dp)` 只在说明里列出、不可再选；勾选（或勾「全选」）后每通道追加
-   一条 `type=light` 设备（`aid=light_{cid}_{dp}`、`dp=state_dp=通道号`），保存即自动 reload，
-   HA 里多出对应 light 实体。
-   - 不配网、不扫 KNX、不自动添加；不改已有设备与轮询参数；同一 `(cid, dp)` 不会重复添加。
+3. **扫描网关设备**：只读扫描网关已接入的 Zigbee 子设备。扫描源 = `KnxService.loadModules`
+   的 Zigbee 名单（带 `type` / 默认名）∪ `subdev_query` 在线列表 ∪ `options.devices` 里已配置的 cid
+   （两个来源无响应都会重试 3 次，总预算约 60 秒）→ 读每个 cid 的 dps：
+   `…复合开关` → **dp24–27 的 light 通道**；`开合帘电机` → 每台一个 **curtain** 候选
+   （`dp=state_dp=1`）。已添加的只在说明里列出、不可再选；勾选或「全选」后：
+   light `aid=light_{cid}_{dp}`、curtain `aid=curtain_{cid}`，保存即自动 reload。
+   - 不配网、不扫 KNX（loadModules 的 7 条 KNX 忽略）、不自动添加、不猜房间名
+     （label = `{type 短名} {cid} · dp{n}` / `{type 短名} {cid}`）。
+   - 不改已有设备与轮询参数；同一 `(cid, dp)` / 同一 cid 的 curtain 不会重复添加。
    - 扫描期间持 Tuya 本地锁，Tuya 轮询最多被推迟约 60 秒（KNX 不受影响）；没配 Tuya 凭据时会提示先「重新配置」。
 4. **从 config.yaml 导入 / 导出**：先摘要后确认（整体替换）；导出 YAML 只含 `devices` + 2 个轮询参数，不含凭据。
 
@@ -94,6 +97,7 @@ zsh_bridge 是一个 **Home Assistant 自定义集成**（HACS 可装，`custom_
 |---|---|
 | [`docs/design.md`](docs/design.md) | HA 集成设计：Config Flow / Options / 实体映射 / coordinator / 118 条验收 |
 | [`docs/design-discovery.md`](docs/design-discovery.md) | 扫描网关设备 + 批量添加灯设计：59 条验收 |
+| [`docs/design-scan2.md`](docs/design-scan2.md) | loadModules 补全扫描（8 灯 + 4 帘电机）设计：54 条 T 验收 |
 | [`docs/acceptance.md`](docs/acceptance.md) | HA 集成最终验收记录（历史，基线 `fd45768`） |
 | [`docs/acceptance-discovery.md`](docs/acceptance-discovery.md) | 扫描功能最终验收记录（历史，基线 `591723e`） |
 | [`docs/test-report.md`](docs/test-report.md) | 测试报告汇总（两阶段） |

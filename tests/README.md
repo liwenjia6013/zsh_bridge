@@ -8,7 +8,9 @@ pytest 9.0.3 · habluetooth 6.26.5；`tinytuya==1.22.0`）
 
 ```bash
 /tmp/ha_test_venv/bin/python -m pytest -q tests
-# 117 passed in ~10s
+# 最终：149 passed（T-19 缺陷已修）
+# 阶段 3 补测时：1 failed, 148 passed（T-19 缺陷留证）
+# 桥栈阶段 2 自测时：132 passed
 ```
 
 `tests/pytest.ini` 设 `asyncio_mode = auto`；`conftest.py` 把仓库根加入 `sys.path`、
@@ -55,7 +57,7 @@ pytest 9.0.3 · habluetooth 6.26.5；`tinytuya==1.22.0`）
 
 ```bash
 /tmp/ha_test_venv/bin/python -m pytest -q tests
-# 117 passed in ~10s（84 + 15 + 18）
+# 132 passed in ~10s（84 + 15 + 18）
 ```
 
 覆盖：init 菜单含 scan；scan → SHOW_PROGRESS → scan_result → scan_select → select_all → create_entry；
@@ -86,3 +88,33 @@ light 控制、unknown→poll、per-entry flag、select_all stale、重复提交
 ```
 
 报告：`docs/test-report.md`。桥测侧只改 `tests/` 与本报告。
+
+
+## loadModules 补全扫描（docs/design-scan2.md）
+
+新增 `tests/test_discovery2_flow.py`（15 项）：
+- 真机 33 台基线 + 21 条 loadModules（7 KNX + 14 Zigbee）→ `load_zigbee=14 / online=15 / cids=18 /
+  light_total=34 / light_addable=8 / light_added=26 / curtain_total=4 / curtain_addable=4` →
+  `scan_select` 12 个候选（8 light 前、4 curtain 后）→ 全选 → 45 台设备 / 45 实体 =
+  6 climate + 1 fan + 34 light + 4 cover → 重扫 `scan_all_added`
+- loadModules 3 次重试（1.5s×2）、3 次全失败仍 partial `scan_result`、subdev 失败 + loadModules 成功仍 12 候选、
+  双源失败 `scan_error` 的 `{error}` 同时含两个源；loadModules 失败 + 全已添加 → `scan_all_added`
+- curtain dps 缺 dp1 → issue 不出候选；未知 type → 旧 dp24–27 light 兜底（type_label=None）；
+  curtain 的 `is_added`（cid+type）与 aid `curtain_{cid}` 冲突 / 长 cid sha1 兜底 / 名字 ` (2)`
+
+桥栈阶段 2 自测时全量：`/tmp/ha_test_venv/bin/python -m pytest -q tests` → **132 passed**（阶段 3 补测后见下）。
+
+
+## 桥测独立补测·loadModules 扫描（阶段 3，17 项）
+
+新增 `tests/test_discovery2_gaps.py`（17 项），补 `docs/design-scan2.md` 54 条缺口：
+Zigbee 过滤/cid 正则边界、14 条类型分布（6 四路/2 三路/2 二路/4 开合帘）、真机 18 cid 并集与
+34 light + 4 curtain / addable 12 / added 26、只用 `load_modules_detailed()`、解析失败重试、
+0 Zigbee 算成功、type 分类互斥、curtain 缺 dps、curtain aid `_2`/`_3` 与 12 个 name 唯一、
+normalize 失败不写、同 cid warning、added_list 26 行、4 个 cover 的 DeviceInfo/features/控制、
+全加后重扫 scan_all_added 与无重复、loadModules 全失败 + 33 台不出 curtain、scan2 三文件占位符/文案、
+T 文档计数静态断言。
+
+**结果**：新增 17 项 → 16 passed / **1 failed**（`test_deadline_exhausted_stops_new_source_attempts`，
+T-19 缺陷留证：60 秒预算到点后仍调 `scan_status`）。全量 `1 failed, 148 passed in 10.38s`；**T-19 修后复验 149 passed**。
+报告：`docs/test-report-scan2.md`。桥测只改 `tests/` 与报告；未改产品代码、未 commit/push。

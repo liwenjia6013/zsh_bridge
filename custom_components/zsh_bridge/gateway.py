@@ -21,6 +21,11 @@ _LOGGER = logging.getLogger(__name__)
 _MODULE_ID_KEYS = ("module", "moduleId", "module_id", "moduleID", "id", "moduleNo", "no")
 _MODULE_NAME_KEYS = ("name", "moduleName", "module_name", "title", "label")
 _MODULE_ONLINE_KEYS = ("online", "isOnline", "is_online")
+_MODULE_TYPE_KEYS = ("type", "moduleType", "module_type")
+_MODULE_PRODUCT_TYPE_KEYS = ("productType", "product_type")
+_MODULE_P_TYPE_KEYS = ("pType", "p_type")
+_MODULE_ROOM_KEYS = ("room_name", "roomName")
+_MODULE_POSITION_KEYS = ("position",)
 _MODULE_LIST_KEYS = ("list", "modules", "moduleList", "module_list", "rows",
                      "items", "records", "content", "data", "children")
 
@@ -58,6 +63,18 @@ def _module_id(row: dict) -> str:
     return ""
 
 
+def _module_attr(row: dict, keys) -> str | None:
+    """First non-empty value among defensive key aliases (as stripped text)."""
+    for k in keys:
+        v = row.get(k)
+        if v is None or isinstance(v, bool):
+            continue
+        s = str(v).strip()
+        if s:
+            return s
+    return None
+
+
 def _module_dict(row: dict) -> dict | None:
     mid = _module_id(row)
     if not mid:
@@ -74,7 +91,17 @@ def _module_dict(row: dict) -> dict | None:
             online = _online_bool(row[k])
             if online is not None:
                 break
-    return {"module": mid, "name": name, "online": online}
+    return {
+        "module": mid,
+        "name": name,
+        "online": online,
+        # 本轮 loadModules 扫描需要的额外字段（defensive：缺失为 None）。
+        "type": _module_attr(row, _MODULE_TYPE_KEYS),
+        "product_type": _module_attr(row, _MODULE_PRODUCT_TYPE_KEYS),
+        "p_type": _module_attr(row, _MODULE_P_TYPE_KEYS),
+        "room_name": _module_attr(row, _MODULE_ROOM_KEYS),
+        "position": _module_attr(row, _MODULE_POSITION_KEYS),
+    }
 
 
 def _walk_module_rows(rows, out: list, seen: set) -> None:
@@ -97,7 +124,11 @@ def _walk_module_rows(rows, out: list, seen: set) -> None:
             s = str(row).strip()
             if s and s not in seen:
                 seen.add(s)
-                out.append({"module": s, "name": None, "online": None})
+                out.append({
+                    "module": s, "name": None, "online": None,
+                    "type": None, "product_type": None, "p_type": None,
+                    "room_name": None, "position": None,
+                })
 
 
 def parse_load_modules_data(data):

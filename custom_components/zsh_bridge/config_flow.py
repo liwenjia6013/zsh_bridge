@@ -495,15 +495,38 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
         return getattr(self.config_entry, "runtime_data", None)
 
     @staticmethod
+    def _attempts_suffix(attempts) -> str:
+        n = int(attempts or 0)
+        return f"（已重试 {n} 次）" if n else "（预算用尽，未发起）"
+
+    @staticmethod
     def _scan_issues(outcome) -> str:
         lines: list[str] = []
-        if not outcome.subdev_ok:
+        if not outcome.load_ok:
             lines.append(
-                "⚠ 在线设备列表读取失败：{}（已重试 3 次）。"
-                "下面只显示设备表里已配置 cid 的补查结果，可能漏掉新设备。".format(
-                    outcome.subdev_error or discovery.SUBDEV_DEFAULT_ERROR
+                "⚠ loadModules 读取失败：{}{}。"
+                "本次只用 subdev_query 在线列表 ∪ 已配置 cid 扫描，"
+                "可能漏掉不在在线列表里的面板与开合帘电机。".format(
+                    outcome.load_error or discovery.LOAD_DEFAULT_ERROR,
+                    ZshBridgeOptionsFlow._attempts_suffix(outcome.load_attempts),
                 )
             )
+        if not outcome.subdev_ok:
+            lines.append(
+                "⚠ 在线设备列表读取失败：{}{}。"
+                "本次只用 loadModules Zigbee 名单 ∪ 已配置 cid 扫描。".format(
+                    outcome.subdev_error or discovery.SUBDEV_DEFAULT_ERROR,
+                    ZshBridgeOptionsFlow._attempts_suffix(outcome.subdev_attempts),
+                )
+            )
+        if outcome.load_unparsed:
+            lines.append(
+                "loadModules 有 {} 条 Zigbee 条目无法解析 cid（已忽略）：{}。".format(
+                    len(outcome.load_unparsed), "、".join(outcome.load_unparsed)
+                )
+            )
+        for cid in outcome.curtain_no_dp1:
+            lines.append(f"开合帘电机 {cid} 的 dps 里没有 dp1，未列为候选。")
         failed = sorted(
             cid for cid, err in outcome.failed.items() if err != discovery.SCAN_TIMEOUT
         )
@@ -523,31 +546,38 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
         if not added:
             return "无"
         return "\n".join(
-            "- {} · dp{} → {}（{}）".format(
-                ch.get("cid", ""), ch.get("dp", ""), ch.get("name", ""), ch.get("aid", "")
+            "- {} → {}（{}）".format(
+                discovery.candidate_label(ch),
+                ch.get("name", ""),
+                ch.get("aid", ""),
             )
             for ch in added
         )
 
-    def _scan_result_placeholders(self, outcome, addable: list[dict], added: list[dict]) -> dict:
+    def _scan_result_placeholders(self, outcome, summary: dict) -> dict:
         return {
+            "load_zigbee": str(outcome.load_zigbee),
             "online": str(len(outcome.online_cids)),
             "cids": str(len(outcome.cids)),
             "configured": str(len(outcome.configured_cids)),
-            "channels": str(len(outcome.channels)),
-            "addable": str(len(addable)),
-            "added": str(len(added)),
+            "light_total": str(summary["light_total"]),
+            "light_addable": str(summary["light_addable"]),
+            "light_added": str(summary["light_added"]),
+            "curtain_total": str(summary["curtain_total"]),
+            "curtain_addable": str(summary["curtain_addable"]),
+            "curtain_added": str(summary["curtain_added"]),
+            "addable": str(len(summary["addable"])),
+            "added": str(len(summary["added"])),
             "issues": self._scan_issues(outcome),
         }
 
-    def _scan_select_placeholders(
-        self, outcome, addable: list[dict], added: list[dict]
-    ) -> dict:
+    def _scan_select_placeholders(self, outcome, summary: dict) -> dict:
         return {
-            "addable": str(len(addable)),
-            "added": str(len(added)),
+            "light_addable": str(summary["light_addable"]),
+            "curtain_addable": str(summary["curtain_addable"]),
+            "added": str(len(summary["added"])),
             "issues": self._scan_issues(outcome),
-            "added_list": self._scan_added_list_text(added),
+            "added_list": self._scan_added_list_text(summary["added"]),
         }
 
     def _show_scan_error(self, error_text: str) -> ConfigFlowResult:
@@ -557,10 +587,31 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
             description_placeholders={"error": error_text or "未知错误"},
         )
 
+    @staticmethod
+    def _scan_source_error(outcome) -> str:
+        parts: list[str] = []
+        if not outcome.load_ok:
+            parts.append(
+                "loadModules: {}{}".format(
+                    outcome.load_error or discovery.LOAD_DEFAULT_ERROR,
+                    ZshBridgeOptionsFlow._attempts_suffix(outcome.load_attempts),
+                )
+            )
+        if not outcome.subdev_ok:
+            parts.append(
+                "subdev_query: {}{}".format(
+                    outcome.subdev_error or discovery.SUBDEV_DEFAULT_ERROR,
+                    ZshBridgeOptionsFlow._attempts_suffix(outcome.subdev_attempts),
+                )
+            )
+        return "；".join(parts) or "未知错误"
+
     async def _async_run_scan(self, runtime, devices: list[dict]) -> None:
         try:
+            knx = getattr(runtime, "knx", None)
+            lock = getattr(knx, "_io_lock", None) if knx is not None else None
             self._scan_outcome = await discovery.async_scan(
-                self.hass, runtime.tuya, devices
+                self.hass, runtime.tuya, runtime.gateway, devices, lock=lock
             )
             self._scan_error = None
         except Exception as err:  # noqa: BLE001
@@ -571,7 +622,7 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
             runtime.scan_in_progress = False
 
     async def async_step_scan(self, user_input: dict | None = None) -> ConfigFlowResult:
-        """Options → 扫描网关设备（progress task + 重试；见 docs/design-discovery.md）。"""
+        """Options → 扫描网关设备（progress task + 重试；见 docs/design-scan2.md）。"""
         runtime = self._scan_runtime()
         if runtime is None or getattr(runtime, "tuya", None) is None:
             return self.async_show_menu(step_id="scan_no_tuya", menu_options=["init"])
@@ -617,29 +668,28 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
         if outcome is None:
             return self._show_scan_error(self._scan_error or "未知错误")
 
-        addable, added = discovery.split_channels(outcome.channels, self._devices())
-        if addable:
+        summary = discovery.summarize(outcome.candidates, self._devices())
+        if summary["addable"]:
             return self.async_show_menu(
                 step_id="scan_result",
                 menu_options=["scan_select", "scan", "init"],
                 description_placeholders=self._scan_result_placeholders(
-                    outcome, addable, added
+                    outcome, summary
                 ),
             )
-        if not outcome.subdev_ok:
-            return self._show_scan_error(
-                outcome.subdev_error or discovery.SUBDEV_DEFAULT_ERROR
-            )
-        if outcome.channels:
+        if outcome.candidates:
             return self.async_show_menu(
                 step_id="scan_all_added",
                 menu_options=["scan", "init"],
                 description_placeholders={
-                    "channels": str(len(outcome.channels)),
-                    "added": str(len(added)),
+                    "light_total": str(summary["light_total"]),
+                    "curtain_total": str(summary["curtain_total"]),
+                    "added": str(len(summary["added"])),
                     "issues": self._scan_issues(outcome),
                 },
             )
+        if not outcome.load_ok or not outcome.subdev_ok:
+            return self._show_scan_error(self._scan_source_error(outcome))
         return self.async_show_menu(
             step_id="scan_empty",
             menu_options=["scan", "init"],
@@ -678,16 +728,15 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
     def _scan_select_form(
         self,
         outcome,
-        addable: list[dict],
-        added: list[dict],
+        summary: dict,
         errors: dict | None = None,
     ) -> ConfigFlowResult:
         options = [
             SelectOptionDict(
                 value=discovery.channel_value(ch),
-                label=f"{ch['cid']} · dp{ch['dp']}",
+                label=discovery.candidate_label(ch),
             )
-            for ch in addable
+            for ch in summary["addable"]
         ]
         schema = vol.Schema(
             {
@@ -708,28 +757,46 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
             step_id="scan_select",
             data_schema=schema,
             errors=errors or {},
-            description_placeholders=self._scan_select_placeholders(
-                outcome, addable, added
-            ),
+            description_placeholders=self._scan_select_placeholders(outcome, summary),
         )
 
     def _build_scan_devices(
-        self, chosen: list[tuple[str, str]], devices: list[dict]
+        self, chosen: list[dict], devices: list[dict]
     ) -> list[dict] | None:
         used_aids = {str(d.get("aid") or "").lower() for d in devices}
         used_names = {str(d.get("name") or "").lower() for d in devices}
         new_devices: list[dict] = []
-        for cid, dp in chosen:
-            aid = discovery.make_aid(cid, dp, used_aids)
-            name = discovery.make_default_name(cid, dp, used_names)
-            raw = {
-                "aid": aid,
-                "name": name,
-                "type": "light",
-                "cid": cid,
-                "dp": dp,
-                "state_dp": dp,
-            }
+        for cand in chosen:
+            kind = cand.get("kind") or "light"
+            cid = str(cand["cid"])
+            dp = str(cand["dp"])
+            tl = cand.get("type_label")
+            if kind == "curtain":
+                aid = discovery.make_aid(cid, dp, used_aids, kind="curtain")
+                name = discovery.make_default_name(
+                    cid, dp, used_names, type_label=tl, kind="curtain"
+                )
+                raw = {
+                    "aid": aid,
+                    "name": name,
+                    "type": "curtain",
+                    "cid": cid,
+                    "dp": "1",
+                    "state_dp": "1",
+                }
+            else:
+                aid = discovery.make_aid(cid, dp, used_aids, kind="light")
+                name = discovery.make_default_name(
+                    cid, dp, used_names, type_label=tl, kind="light"
+                )
+                raw = {
+                    "aid": aid,
+                    "name": name,
+                    "type": "light",
+                    "cid": cid,
+                    "dp": dp,
+                    "state_dp": dp,
+                }
             normalized, problems = v.normalize_device(raw, None)
             if problems:
                 return None
@@ -744,50 +811,61 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
             return await self.async_step_scan_result()
 
         devices = self._devices()
-        addable, added = discovery.split_channels(outcome.channels, devices)
+        summary = discovery.summarize(outcome.candidates, devices)
 
         if user_input is None:
-            return self._scan_select_form(outcome, addable, added)
+            return self._scan_select_form(outcome, summary)
 
         # 全选：取自扫描时的 addable（提交前还会过 stale 检查）
         if bool(user_input.get("select_all")):
-            chosen = [(ch["cid"], ch["dp"]) for ch in outcome.addable]
+            chosen = [dict(c) for c in outcome.addable]
         else:
             raw = user_input.get("channels") or []
             if isinstance(raw, str):
                 raw = [raw]
+            by_key = {(c["cid"], c["dp"]): c for c in outcome.candidates}
             chosen = []
             for value in raw:
                 parsed = discovery.parse_channel_value(value)
-                if parsed is None:
+                cand = by_key.get(parsed) if parsed is not None else None
+                if cand is None:
                     return self._scan_select_form(
-                        outcome, addable, added, errors={"base": "invalid_selection"}
+                        outcome, summary, errors={"base": "invalid_selection"}
                     )
-                chosen.append(parsed)
+                chosen.append(dict(cand))
 
         if not chosen:
             return self._scan_select_form(
-                outcome, addable, added, errors={"base": "no_selection"}
+                outcome, summary, errors={"base": "no_selection"}
             )
 
-        all_keys = {(ch["cid"], ch["dp"]) for ch in outcome.channels}
-        if any(key not in all_keys for key in chosen):
-            return self._scan_select_form(
-                outcome, addable, added, errors={"base": "invalid_selection"}
-            )
+        # 去重并排序：light 前（cid, int(dp)），curtain 后（cid）
+        uniq: dict[tuple[str, str], dict] = {}
+        for cand in chosen:
+            uniq[(cand["cid"], cand["dp"])] = cand
+        chosen = sorted(
+            uniq.values(),
+            key=lambda c: (
+                0 if c["kind"] == "light" else 1,
+                c["cid"],
+                int(c["dp"]),
+            ),
+        )
 
         # 提交前重读设备表：任何已添加 → stale_selection（刷新列表后重确认）
-        if any(discovery.is_added(devices, cid, dp) for cid, dp in chosen):
-            addable, added = discovery.split_channels(outcome.channels, devices)
+        if any(
+            discovery.is_added(devices, c["cid"], c["dp"], c["kind"])
+            for c in chosen
+        ):
+            summary = discovery.summarize(outcome.candidates, devices)
             return self._scan_select_form(
-                outcome, addable, added, errors={"base": "stale_selection"}
+                outcome, summary, errors={"base": "stale_selection"}
             )
 
-        chosen = sorted(set(chosen), key=lambda key: (key[0], int(key[1])))
         new_devices = self._build_scan_devices(chosen, devices)
         if new_devices is None:
             return self._scan_select_form(
-                outcome, addable, added, errors={"base": "invalid_selection"}
+                outcome, summary, errors={"base": "invalid_selection"}
             )
 
         options = self._options()

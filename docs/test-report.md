@@ -1,5 +1,7 @@
 # zsh_bridge · HA 集成测试报告（阶段汇总）
 
+> 2026-12-22 追加：`loadModules` 补全扫描（scan2）的 15 项自测见 `tests/test_discovery2_flow.py`；当前 `pytest -q tests` → 149 passed。
+
 > 2026-12-22 · 桥测 · 两份阶段报告合并；仓库整理后测试目录统一为 `tests/`（117 项）。
 > 环境：`/tmp/ha_test_venv`（Python 3.14.2 · homeassistant 2026.8.3 ·
 > pytest-homeassistant-custom-component 0.13.357 · pytest 9.0.3 · tinytuya==1.22.0）。

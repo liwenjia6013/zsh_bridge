@@ -3,6 +3,7 @@
 > 阶段 1 设计交付 · 2026-12-22 · 桥设（UI 设计）
 > 基线：`custom_components/zsh_bridge` @ `fd45768`（`docs/design.md` 118 条验收）
 > 仓库整理注（2026-12-22）：旧 standalone 包/旧测试已从仓库删除；本文中的旧路径是当时背景，当前结构见 README。
+> 增量更新：`loadModules` 补全扫描（8 灯 + 4 帘电机）见 [`docs/design-scan2.md`](design-scan2.md)；其 §1.4 列出的旧条以 T 条为准，其余 59 条仍有效。
 > 本轮只写这一份文档：不改代码 / config / secrets，不 commit / push。阶段 2 由桥栈按本文实现。
 
 ---
