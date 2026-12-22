@@ -67,6 +67,7 @@ class FakeGateway:
 
 class FakeTuya:
     instances: list["FakeTuya"] = []
+    default_dps_by_cid = {"a4c1380000000000": {"25": True}}
 
     def __init__(self, dev_id, host, local_key, timeout=4.0):
         self.dev_id = dev_id
@@ -77,7 +78,20 @@ class FakeTuya:
         self.set_calls: list = []
         self.none = False
         self.set_ok = True
-        self.dps_by_cid = {"a4c1380000000000": {"25": True}}
+        self.dps_by_cid = {
+            k: dict(v) for k, v in FakeTuya.default_dps_by_cid.items()
+        }
+        # --- docs/ha-discovery.md scan behaviour (fully controllable) ---
+        self.online_nodes: list[dict] = []
+        self.online_calls = 0
+        self.online_failures = 0       # first N calls fail, then success
+        self.online_always_fail = False
+        self.online_error = "subdev_query 无响应"
+        self.scan_status_calls: list = []
+        self.scan_missing: set = set()  # cids missing from every scan_status result
+        self.scan_errors: dict = {}     # cid -> custom error text
+        self.scan_fail_all = False
+        self.scan_status_queue: list | None = None  # explicit (dps, errs) queue
         FakeTuya.instances.append(self)
 
     def status_many(self, cids):
@@ -85,6 +99,31 @@ class FakeTuya:
         if self.none:
             return {}
         return {c: dict(self.dps_by_cid.get(c, {})) for c in cids}
+
+    def online_nodes_detailed(self):
+        self.online_calls += 1
+        if self.online_always_fail or self.online_calls <= self.online_failures:
+            return False, [], self.online_error
+        return True, [dict(n) for n in self.online_nodes], None
+
+    def scan_status(self, cids, deadline=None):
+        self.scan_status_calls.append({"cids": list(cids), "deadline": deadline})
+        if self.scan_status_queue:
+            result = self.scan_status_queue.pop(0)
+            if isinstance(result, tuple):
+                return result
+            return result(cids, deadline)
+        dps: dict = {}
+        errs: dict = {}
+        for cid in cids:
+            if self.scan_fail_all:
+                errs[cid] = "dps 读取失败"
+                continue
+            if cid in self.dps_by_cid and cid not in self.scan_missing:
+                dps[cid] = dict(self.dps_by_cid[cid])
+            else:
+                errs[cid] = self.scan_errors.get(cid, "dps 读取失败")
+        return dps, errs
 
     def set_dp(self, cid, dp, value):
         self.set_calls.append((cid, str(dp), value))

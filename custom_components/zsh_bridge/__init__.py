@@ -52,6 +52,8 @@ class ZshBridgeRuntime:
     knx: KnxCoordinator | None
     tuya_coord: TuyaCoordinator | None
     devices: list[dict]
+    #: per-entry scan concurrency guard (docs/ha-discovery.md §4.8)
+    scan_in_progress: bool = False
 
     def device_for(self, aid: str) -> dict | None:
         for dev in self.devices:

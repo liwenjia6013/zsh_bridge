@@ -26,6 +26,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
+from . import discovery
 from . import validators as v
 from .const import (
     CONF_DEVICES,
@@ -448,6 +449,10 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
         self._draft_type: str | None = None
         self._pending_switch: dict | None = None
         self._pending_yaml: dict | None = None
+        # 扫描网关设备（docs/ha-discovery.md）
+        self._scan_task = None
+        self._scan_outcome = None
+        self._scan_error: str | None = None
 
     # ------------------------------------------------------------------
     # helpers
@@ -477,11 +482,323 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
     async def async_step_init(self, user_input: dict | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
             step_id="init",
-            menu_options=["params", "devices", "yaml", "close"],
+            menu_options=["params", "devices", "scan", "yaml", "close"],
         )
 
     async def async_step_close(self, user_input: dict | None = None) -> ConfigFlowResult:
         return self.async_create_entry(title="", data=self._options())
+
+    # ------------------------------------------------------------------
+    # 扫描网关 Zigbee 设备（docs/ha-discovery.md）
+    # ------------------------------------------------------------------
+    def _scan_runtime(self):
+        return getattr(self.config_entry, "runtime_data", None)
+
+    @staticmethod
+    def _scan_issues(outcome) -> str:
+        lines: list[str] = []
+        if not outcome.subdev_ok:
+            lines.append(
+                "⚠ 在线设备列表读取失败：{}（已重试 3 次）。"
+                "下面只显示设备表里已配置 cid 的补查结果，可能漏掉新设备。".format(
+                    outcome.subdev_error or discovery.SUBDEV_DEFAULT_ERROR
+                )
+            )
+        failed = sorted(
+            cid for cid, err in outcome.failed.items() if err != discovery.SCAN_TIMEOUT
+        )
+        timed = sorted(
+            cid for cid, err in outcome.failed.items() if err == discovery.SCAN_TIMEOUT
+        )
+        if failed:
+            lines.append(f"dps 读取失败 {len(failed)} 个 cid：{'、'.join(failed)}。")
+        if timed:
+            lines.append(
+                f"扫描超时 {len(timed)} 个 cid：{'、'.join(timed)}（未读取，重新扫描再试）。"
+            )
+        return "\n".join(lines)
+
+    @staticmethod
+    def _scan_added_list_text(added: list[dict]) -> str:
+        if not added:
+            return "无"
+        return "\n".join(
+            "- {} · dp{} → {}（{}）".format(
+                ch.get("cid", ""), ch.get("dp", ""), ch.get("name", ""), ch.get("aid", "")
+            )
+            for ch in added
+        )
+
+    def _scan_result_placeholders(self, outcome, addable: list[dict], added: list[dict]) -> dict:
+        return {
+            "online": str(len(outcome.online_cids)),
+            "cids": str(len(outcome.cids)),
+            "configured": str(len(outcome.configured_cids)),
+            "channels": str(len(outcome.channels)),
+            "addable": str(len(addable)),
+            "added": str(len(added)),
+            "issues": self._scan_issues(outcome),
+        }
+
+    def _scan_select_placeholders(
+        self, outcome, addable: list[dict], added: list[dict]
+    ) -> dict:
+        return {
+            "addable": str(len(addable)),
+            "added": str(len(added)),
+            "issues": self._scan_issues(outcome),
+            "added_list": self._scan_added_list_text(added),
+        }
+
+    def _show_scan_error(self, error_text: str) -> ConfigFlowResult:
+        return self.async_show_menu(
+            step_id="scan_error",
+            menu_options=["scan", "init"],
+            description_placeholders={"error": error_text or "未知错误"},
+        )
+
+    async def _async_run_scan(self, runtime, devices: list[dict]) -> None:
+        try:
+            self._scan_outcome = await discovery.async_scan(
+                self.hass, runtime.tuya, devices
+            )
+            self._scan_error = None
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.exception("扫描网关 Zigbee 子设备失败")
+            self._scan_outcome = None
+            self._scan_error = str(err) or "未知错误"
+        finally:
+            runtime.scan_in_progress = False
+
+    async def async_step_scan(self, user_input: dict | None = None) -> ConfigFlowResult:
+        """Options → 扫描网关设备（progress task + 重试；见 docs/ha-discovery.md）。"""
+        runtime = self._scan_runtime()
+        if runtime is None or getattr(runtime, "tuya", None) is None:
+            return self.async_show_menu(step_id="scan_no_tuya", menu_options=["init"])
+
+        if self._scan_task is None:
+            if getattr(runtime, "scan_in_progress", False):
+                return self.async_show_menu(
+                    step_id="scan_busy", menu_options=["scan", "init"]
+                )
+            runtime.scan_in_progress = True
+            self._scan_outcome = None
+            self._scan_error = None
+            devices = self._devices()
+            self._scan_task = self.hass.async_create_task(
+                self._async_run_scan(runtime, devices)
+            )
+            return self.async_show_progress(
+                step_id="scan",
+                progress_action="scanning",
+                progress_task=self._scan_task,
+            )
+
+        if not self._scan_task.done():
+            return self.async_show_progress(
+                step_id="scan",
+                progress_action="scanning",
+                progress_task=self._scan_task,
+            )
+
+        task = self._scan_task
+        self._scan_task = None
+        try:
+            task.result()
+        except Exception as err:  # noqa: BLE001 - cancelled / unexpected
+            self._scan_outcome = None
+            self._scan_error = str(err) or "未知错误"
+        return self.async_show_progress_done(next_step_id="scan_result")
+
+    async def async_step_scan_result(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        outcome = self._scan_outcome
+        if outcome is None:
+            return self._show_scan_error(self._scan_error or "未知错误")
+
+        addable, added = discovery.split_channels(outcome.channels, self._devices())
+        if addable:
+            return self.async_show_menu(
+                step_id="scan_result",
+                menu_options=["scan_select", "scan", "init"],
+                description_placeholders=self._scan_result_placeholders(
+                    outcome, addable, added
+                ),
+            )
+        if not outcome.subdev_ok:
+            return self._show_scan_error(
+                outcome.subdev_error or discovery.SUBDEV_DEFAULT_ERROR
+            )
+        if outcome.channels:
+            return self.async_show_menu(
+                step_id="scan_all_added",
+                menu_options=["scan", "init"],
+                description_placeholders={
+                    "channels": str(len(outcome.channels)),
+                    "added": str(len(added)),
+                    "issues": self._scan_issues(outcome),
+                },
+            )
+        return self.async_show_menu(
+            step_id="scan_empty",
+            menu_options=["scan", "init"],
+            description_placeholders={
+                "cids": str(len(outcome.cids)),
+                "issues": self._scan_issues(outcome),
+            },
+        )
+
+    # 这些 step_id 是 async_show_menu 的落点：HA 要求存在同名 async_step_<id> 方法。
+    async def async_step_scan_busy(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="scan_busy", menu_options=["scan", "init"])
+
+    async def async_step_scan_no_tuya(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="scan_no_tuya", menu_options=["init"])
+
+    async def async_step_scan_empty(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        return await self.async_step_scan_result()
+
+    async def async_step_scan_all_added(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        return await self.async_step_scan_result()
+
+    async def async_step_scan_error(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        return await self.async_step_scan_result()
+
+    def _scan_select_form(
+        self,
+        outcome,
+        addable: list[dict],
+        added: list[dict],
+        errors: dict | None = None,
+    ) -> ConfigFlowResult:
+        options = [
+            SelectOptionDict(
+                value=discovery.channel_value(ch),
+                label=f"{ch['cid']} · dp{ch['dp']}",
+            )
+            for ch in addable
+        ]
+        schema = vol.Schema(
+            {
+                vol.Optional("channels"): SelectSelector(
+                    SelectSelectorConfig(
+                        options=options,
+                        multiple=True,
+                        mode=SelectSelectorMode.LIST,
+                        sort=False,
+                        # 允许任意字符串过 schema，由提交步骤校验 → errors.invalid_selection
+                        custom_value=True,
+                    )
+                ),
+                vol.Optional("select_all", default=False): BooleanSelector(),
+            }
+        )
+        return self.async_show_form(
+            step_id="scan_select",
+            data_schema=schema,
+            errors=errors or {},
+            description_placeholders=self._scan_select_placeholders(
+                outcome, addable, added
+            ),
+        )
+
+    def _build_scan_devices(
+        self, chosen: list[tuple[str, str]], devices: list[dict]
+    ) -> list[dict] | None:
+        used_aids = {str(d.get("aid") or "").lower() for d in devices}
+        used_names = {str(d.get("name") or "").lower() for d in devices}
+        new_devices: list[dict] = []
+        for cid, dp in chosen:
+            aid = discovery.make_aid(cid, dp, used_aids)
+            name = discovery.make_default_name(cid, dp, used_names)
+            raw = {
+                "aid": aid,
+                "name": name,
+                "type": "light",
+                "cid": cid,
+                "dp": dp,
+                "state_dp": dp,
+            }
+            normalized, problems = v.normalize_device(raw, None)
+            if problems:
+                return None
+            new_devices.append(normalized)
+        return new_devices
+
+    async def async_step_scan_select(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        outcome = self._scan_outcome
+        if outcome is None:
+            return await self.async_step_scan_result()
+
+        devices = self._devices()
+        addable, added = discovery.split_channels(outcome.channels, devices)
+
+        if user_input is None:
+            return self._scan_select_form(outcome, addable, added)
+
+        # 全选：取自扫描时的 addable（提交前还会过 stale 检查）
+        if bool(user_input.get("select_all")):
+            chosen = [(ch["cid"], ch["dp"]) for ch in outcome.addable]
+        else:
+            raw = user_input.get("channels") or []
+            if isinstance(raw, str):
+                raw = [raw]
+            chosen = []
+            for value in raw:
+                parsed = discovery.parse_channel_value(value)
+                if parsed is None:
+                    return self._scan_select_form(
+                        outcome, addable, added, errors={"base": "invalid_selection"}
+                    )
+                chosen.append(parsed)
+
+        if not chosen:
+            return self._scan_select_form(
+                outcome, addable, added, errors={"base": "no_selection"}
+            )
+
+        all_keys = {(ch["cid"], ch["dp"]) for ch in outcome.channels}
+        if any(key not in all_keys for key in chosen):
+            return self._scan_select_form(
+                outcome, addable, added, errors={"base": "invalid_selection"}
+            )
+
+        # 提交前重读设备表：任何已添加 → stale_selection（刷新列表后重确认）
+        if any(discovery.is_added(devices, cid, dp) for cid, dp in chosen):
+            addable, added = discovery.split_channels(outcome.channels, devices)
+            return self._scan_select_form(
+                outcome, addable, added, errors={"base": "stale_selection"}
+            )
+
+        chosen = sorted(set(chosen), key=lambda key: (key[0], int(key[1])))
+        new_devices = self._build_scan_devices(chosen, devices)
+        if new_devices is None:
+            return self._scan_select_form(
+                outcome, addable, added, errors={"base": "invalid_selection"}
+            )
+
+        options = self._options()
+        options[CONF_DEVICES] = list(devices) + new_devices
+        counts = Counter(d.get("cid") for d in options[CONF_DEVICES] if d.get("cid"))
+        for cid, n in counts.items():
+            if n > 1:
+                _LOGGER.warning(
+                    "同一 cid 已被 %d 个 aid 使用，确认是否多回路。cid=%s", n, cid
+                )
+        return self.async_create_entry(title="", data=options)
 
     # ------------------------------------------------------------------
     # 轮询参数

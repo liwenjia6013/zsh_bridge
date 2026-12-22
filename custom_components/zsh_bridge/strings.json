@@ -108,6 +108,7 @@
         "menu_options": {
           "params": "Poll intervals",
           "devices": "Devices",
+          "scan": "Scan gateway devices",
           "yaml": "Import / export config.yaml",
           "close": "Done / cancel"
         }
@@ -184,6 +185,66 @@
       "close": {
         "title": "Done / cancel",
         "description": "Close the dialog without further changes."
+      },
+      "scan": {
+        "title": "Scanning gateway devices",
+        "description": "Scanning the gateway's Zigbee sub-devices…"
+      },
+      "scan_result": {
+        "title": "Scan complete: addable channels found",
+        "description": "Scan complete — {online} online nodes, {cids} scanned cids ({configured} configured cids looked up); {channels} relay channels: {addable} not added, {added} already added.\n\n{issues}\n\nChoose “Select channels to add…” or scan again.",
+        "menu_options": {
+          "scan_select": "Select channels to add…",
+          "scan": "Scan again",
+          "init": "Back to Options menu"
+        }
+      },
+      "scan_select": {
+        "title": "Select lights to add",
+        "description": "About to add {addable} light device records: one per channel, type=light, dp=state_dp=channel, aid generated automatically.\nSaved immediately and the integration reloads automatically (no HA restart).\n\n{issues}\n\nAlready added (cannot be added again, {added}):\n{added_list}\n\nMultiple channels on the same node → several aids with the same cid is normal.",
+        "data": {
+          "channels": "Channels to add (multi-select)",
+          "select_all": "Select all: add every channel not yet added (ignores the selection above)"
+        }
+      },
+      "scan_empty": {
+        "title": "Scan complete: no relay channels found",
+        "description": "Scanned {cids} cids; no dp24–27 channels in dps.\n{issues}",
+        "menu_options": {
+          "scan": "Scan again",
+          "init": "Back to Options menu"
+        }
+      },
+      "scan_all_added": {
+        "title": "Scan complete: no channels to add",
+        "description": "Found {channels} relay channels, all already added ({added}). Use Devices to make changes.\n{issues}",
+        "menu_options": {
+          "scan": "Scan again",
+          "init": "Back to Options menu"
+        }
+      },
+      "scan_error": {
+        "title": "Scan failed",
+        "description": "Could not get the online device list: {error} (retried 3 times); the configured-cid fallback found no addable channels either. Try scanning again later.",
+        "menu_options": {
+          "scan": "Scan again",
+          "init": "Back to Options menu"
+        }
+      },
+      "scan_busy": {
+        "title": "A scan is already in progress",
+        "description": "Another scan for this integration has not finished yet. Wait for it and try again.",
+        "menu_options": {
+          "scan": "Scan again",
+          "init": "Back to Options menu"
+        }
+      },
+      "scan_no_tuya": {
+        "title": "Zigbee gateway not configured",
+        "description": "The integration has no Tuya LAN credentials (GW_DEV / localKey), so Zigbee sub-devices cannot be read. Configure Tuya via Reconfigure and scan again.",
+        "menu_options": {
+          "init": "Back to Options menu"
+        }
       }
     },
     "error": {
@@ -210,7 +271,13 @@
       "invalid_yaml": "config.yaml is not valid YAML: {detail}",
       "invalid_import": "The text has no devices list. Paste a complete config.yaml.",
       "invalid_devices": "Device validation failed: {detail}",
-      "unknown": "Unknown error, check the Home Assistant log."
+      "unknown": "Unknown error, check the Home Assistant log.",
+      "no_selection": "Select at least one channel, or tick “Select all”.",
+      "invalid_selection": "The selected channels are no longer valid. Scan again and re-select.",
+      "stale_selection": "The device list just changed: some selected channels were already added. The selectable list has been refreshed; please confirm again."
+    },
+    "progress": {
+      "scanning": "Scanning the gateway's Zigbee sub-devices… Reading the online device list (retrying on failure) and reading dps per cid; up to about 60 seconds."
     }
   }
 }

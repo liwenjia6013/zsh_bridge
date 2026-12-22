@@ -48,3 +48,43 @@ pytest 9.0.3 · habluetooth 6.26.5；`tinytuya==1.22.0`）
 `test_cover_stop_keeps_last_state`（P2 · stop 后状态 unknown）、
 `test_host_uniqueness_is_case_insensitive`（P2 · host unique_id 未 lower）。
 完整证据与 118 条覆盖归类：`docs/ha-test-report.md`。
+
+## 扫描网关设备补充测试（docs/ha-discovery.md，14 项）
+
+新增 `test_discovery_flow.py`（14 项，桥栈自测）：
+
+```bash
+/tmp/ha_test_venv/bin/python -m pytest -q tests_ha
+# 98 passed in ~3.6s（84 + 14）
+```
+
+覆盖：init 菜单含 scan；scan → SHOW_PROGRESS → scan_result → scan_select → select_all → create_entry；
+真机数据 15 online / 16 cid / 26 通道 / addable 25 / added 1 → 8→33 设备（reload 后 33 实体）；
+scan_config 空 / 全部已添加 / scan_error / scan_no_tuya / scan_busy；subdev 3 次重试（1.5s×2）；
+3 次失败但已配置 cid 有候选 → partial scan_result；无候选 → scan_error；缺失 dps 补读一次；
+dps 读取失败 / 扫描超时 issues；no_selection / invalid_selection / stale_selection；
+aid 冲突 `_2` / 非法字符 / 长 cid sha1 兜底；name 重名 ` (2)`；扫描只读（不调 KNX / set_dp / 不改 options）。
+
+夹具：`fakes.FakeTuya` 新增 `online_nodes_detailed()` / `scan_status(cids, deadline=None)` 与
+`online_failures` / `online_always_fail` / `scan_status_queue` / `scan_missing` 等可控字段；
+`FakeTuya.default_dps_by_cid` 可设置 setup 时的 dps。
+旧的 `test_options_flow.py` 只同步了 1 行 init 菜单断言（加 `"scan"`）。
+
+未覆盖（新增）：真机 60s 预算计时、真机前端 progress 观感、真机并发双窗口、
+扫描期间 Tuya 轮询被 `_io_lock` 推迟的实际表现、真实 `subdev_query` 形状（仍由设计 §8 标注）。
+
+## 桥测独立补测·扫描（阶段 3，18 项）
+
+`tests_ha/test_discovery_gaps.py` 补扫描的 59 条验收缺口（翻译/占位符、导航重扫、
+25 选项排序、真机 outcome 细节、deadline/预算、state_dp 判定、partial 后勾选保存与
+light 控制、unknown→poll、per-entry flag、select_all stale、重复提交、大写 aid 冲突、
+只读状态深比较、真实双 Options flow stale）。
+
+```bash
+/tmp/ha_test_venv/bin/python -m pytest -q tests_ha
+# 117 passed（桥栈 99 + 桥测 18）
+.venv/bin/python -m unittest discover -s tests
+# Ran 153 tests in 63.432s — OK
+```
+
+报告：`docs/ha-discovery-test-report.md`。桥测侧只改 `tests_ha/` 与本报告。
