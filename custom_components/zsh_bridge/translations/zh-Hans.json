@@ -1,0 +1,216 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "添加智好生活桥",
+        "description": "连接本地的智好生活中枢网关（KNX HTTP + Zigbee 6668）。全程局域网，不经涂鸦云。已有 zsh-bridge 的 config.yaml 可直接导入。",
+        "menu_options": {
+          "manual": "手动配置",
+          "import_yaml": "从现有 config.yaml 导入（推荐）"
+        }
+      },
+      "import_yaml": {
+        "title": "从 config.yaml 导入",
+        "description": "把旧部署里的 config/config.yaml 全文粘贴进来。只读取 devices / gateway.poll_interval / tuya.poll_interval；mqtt、web 段会被忽略（新集成不用它们）。凭据不在这里——下一步会单独填。也可把文件复制为 /config/zsh_bridge_import.yaml 后勾选读取。",
+        "data": {
+          "config_yaml": "粘贴 config.yaml 全文",
+          "read_import_file": "从 /config/zsh_bridge_import.yaml 读取"
+        },
+        "data_description": {
+          "config_yaml": "多行文本框；粘贴后先显示摘要，确认后才进入下一步。",
+          "read_import_file": "勾选后文本框可留空。"
+        }
+      },
+      "import_summary": {
+        "title": "导入摘要",
+        "description": "{summary}\n{warnings}"
+      },
+      "gateway": {
+        "title": "1/2 · 网关连接",
+        "description": "用网关的 HTTP API（登录后 controlKnx / queryKnx）。地址只填 IP 或主机名，不要带 http:// 或端口。",
+        "data": {
+          "host": "网关地址",
+          "username": "网关用户名",
+          "password": "网关密码"
+        },
+        "data_description": {
+          "host": "只填 IP 或主机名，例如 192.168.1.2；不要带 http:// 或端口。",
+          "password": "不会回显。"
+        }
+      },
+      "tuya": {
+        "title": "2/2 · Zigbee 局域网（Tuya 6668）",
+        "description": "灯 / 窗帘通过网关 6668 端口的 Tuya LAN v3.5 控制。localKey 见网关/涂鸦网关信息。没有 Zigbee 设备可关闭这一步。",
+        "data": {
+          "tuya_enabled": "启用 Zigbee 本地协议（Tuya 6668）",
+          "gw_dev": "网关设备 ID（GW_DEV）",
+          "local_key": "localKey（GW_LOCAL_KEY）"
+        },
+        "data_description": {
+          "tuya_enabled": "这里不实际连接 6668；首次加载时才连接。关闭后不创建 Tuya coordinator。",
+          "local_key": "不会回显。"
+        }
+      },
+      "confirm": {
+        "title": "确认添加",
+        "description": "{gateway}\n{zigbee}\n{devices}\n\n提交后立即创建集成并开始本地轮询。"
+      },
+      "reconfigure": {
+        "title": "重新配置",
+        "description": "网关地址（只读）：{host}。这里改连接凭据（账号 / 密码 / Tuya localKey）；网关地址只读（要换地址：导出 YAML → 删除集成 → 新 host 重新添加 → 导入）。轮询、设备表在「配置」里改。留空的字段保持原值。",
+        "data": {
+          "username": "网关用户名",
+          "password": "网关密码（留空=保持）",
+          "gw_dev": "网关设备 ID（GW_DEV）",
+          "local_key": "localKey（留空=保持）"
+        },
+        "data_description": {
+          "password": "不显示原值；留空 = 保持原值。",
+          "local_key": "不显示原值；留空 = 保持原值。"
+        }
+      },
+      "reauth_confirm": {
+        "title": "重新验证网关密码",
+        "description": "网关登录凭据已失效，请重新输入网关密码。用户名：{username}",
+        "data": {
+          "password": "网关密码"
+        },
+        "data_description": {
+          "password": "不会回显。"
+        }
+      }
+    },
+    "error": {
+      "invalid_host": "只填 IP 或主机名，例如 192.168.1.2；不要带 http:// 或端口。",
+      "cannot_connect": "无法连接网关。请确认 HA 能访问这个地址，且网关已上电。",
+      "invalid_auth": "网关登录失败：用户名或密码不正确。",
+      "unknown": "发生了未知错误，请查看 HA 系统日志后再试。",
+      "username_required": "请填写网关用户名。",
+      "password_required": "请填写网关密码。",
+      "gw_dev_required": "请填写网关设备 ID（GW_DEV）。",
+      "local_key_required": "启用 Zigbee 需要 localKey（GW_LOCAL_KEY）。",
+      "invalid_yaml": "config.yaml 不是有效的 YAML：{detail}。请检查缩进或粘贴是否完整。",
+      "invalid_import": "导入内容里没有 devices 列表（或不是列表）。请粘贴完整 config.yaml。",
+      "invalid_devices": "设备表校验失败：{detail}。请到旧 config.yaml 修正后重试。",
+      "import_file_missing": "没有找到 /config/zsh_bridge_import.yaml，请先把旧 config.yaml 复制到该路径或直接粘贴。"
+    },
+    "abort": {
+      "already_configured": "这个网关已经配置过了。",
+      "reauth_successful": "重新验证成功。",
+      "reconfigure_successful": "重新配置成功。"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "智好生活桥 · 配置",
+        "description": "轮询参数、设备表。改完立即生效（集成自动重载），不需要重启 HA。凭据请用「重新配置」。",
+        "menu_options": {
+          "params": "轮询参数",
+          "devices": "设备表",
+          "yaml": "从 config.yaml 导入 / 导出",
+          "close": "完成 / 取消"
+        }
+      },
+      "params": {
+        "title": "轮询参数",
+        "description": "KNX 每隔 X 秒查询一个 module（多个模块轮流）；Zigbee 每隔 Y 秒 status_many 一次。改后立即 reload 生效。一般不用改，默认 8 / 20 秒。",
+        "data": {
+          "gateway_poll_interval": "KNX 轮询间隔（秒）",
+          "tuya_poll_interval": "Zigbee 轮询间隔（秒）"
+        }
+      },
+      "devices": {
+        "title": "设备表",
+        "description": "选一台设备编辑，或新增设备。aid 是唯一 id；改 aid 要删除后重建。",
+        "data": {
+          "device_choice": "选择设备或新增"
+        }
+      },
+      "device_new": {
+        "title": "新增设备 · 选择传输",
+        "description": "先选传输：Zigbee 只需 cid + dp；KNX 需填 module 与映射。",
+        "data": {
+          "transport": "传输"
+        }
+      },
+      "device_edit": {
+        "title": "编辑设备",
+        "description": "当前设备：{aid} · 类型：{type} · 传输：{transport}。aid 是唯一 id，创建后不可修改；要改 aid 请删除后重建。",
+        "data": {
+          "aid": "aid（唯一 id）",
+          "name": "名称",
+          "type": "类型",
+          "transport": "传输",
+          "module": "KNX 模块 ID（module）",
+          "state_dp": "状态 DP（state_dp）",
+          "temp_dp": "设定温度 DP（temp_dp，可选）",
+          "temp_min": "最低温度",
+          "temp_max": "最高温度",
+          "knx_yaml": "KNX 映射（多行 YAML）",
+          "cid": "Zigbee 节点 id（cid）",
+          "dp": "dp",
+          "delete_device": "删除此设备"
+        },
+        "data_description": {
+          "knx_yaml": "DP → 地址和 type。type：0 开关 · 1 枚举 · 2 数值。地址格式 12/1/0（段/段/段）。",
+          "state_dp": "KNX：必须是映射里的 DP 键；Zigbee：默认 = dp。",
+          "temp_dp": "可选；必须在 KNX 映射里。",
+          "delete_device": "勾选后进入确认步骤。"
+        }
+      },
+      "device_transport_confirm": {
+        "title": "切换传输确认",
+        "description": "切换传输会清空另一侧的映射字段（knx 或 cid/dp）。确认把 {name} 切换到 {transport}？",
+        "data": {
+          "confirm_switch": "确认切换传输"
+        }
+      },
+      "device_delete_confirm": {
+        "title": "确认删除设备",
+        "description": "删除 {name}（{aid}）？删除后该设备的主实体在 reload 后消失，不能撤销。"
+      },
+      "yaml": {
+        "title": "从 config.yaml 导入 / 导出",
+        "description": "把 config.yaml 全文粘贴到这里；导入会整体替换当前设备表（不是合并），并采用 gateway.poll_interval / tuya.poll_interval。\n\n当前配置（可复制，不含凭据）：\n{export_yaml}",
+        "data": {
+          "config_yaml": "粘贴 config.yaml 全文"
+        }
+      },
+      "yaml_confirm": {
+        "title": "确认替换",
+        "description": "{summary}\n\n确认替换？当前设备表与轮询参数将被覆盖。"
+      },
+      "close": {
+        "title": "完成 / 取消",
+        "description": "没有额外改动，关闭配置窗口。"
+      }
+    },
+    "error": {
+      "invalid_interval": "轮询间隔需为 2–3600 的整数。",
+      "invalid_aid": "aid 只能包含字母、数字、- 和 _，且不能包含空格（最长 48 位）。",
+      "duplicate_aid": "aid 已存在：{detail}。",
+      "missing_name": "请填写设备名称。",
+      "name_too_long": "设备名称最长 64 个字符。",
+      "invalid_type": "设备类型无效，只能是 ac / thermostat / freshair / light / curtain。",
+      "knx_map_required": "请至少添加一条 KNX 映射；格式：1: {{addr: \"12/1/0\", type: 0}}",
+      "invalid_dp": "DP 必须是数字字符串。",
+      "duplicate_dp": "DP {detail} 重复。",
+      "invalid_knx_addr": "KNX 地址格式应为「段/段/段」，例如 12/1/0。",
+      "invalid_knx_type": "type 只能是 0（开关）、1（枚举）或 2（数值）。",
+      "state_dp_not_in_knx": "state_dp 必须是 KNX 映射里的 DP 键。",
+      "temp_dp_not_in_knx": "temp_dp 必须是 KNX 映射里的 DP 键。",
+      "temp_range": "温度范围需满足 0 ≤ 最低 < 最高 ≤ 50。",
+      "state_dp_invalid": "state_dp 必须是数字字符串。",
+      "temp_dp_invalid": "temp_dp 必须是数字字符串。",
+      "missing_cid": "请填写 cid（Zigbee 节点 id）。",
+      "missing_module": "请填写 KNX 模块 ID。",
+      "device_must_be_object": "设备必须是对象。",
+      "device_not_found": "设备不存在，请重新选择。",
+      "invalid_yaml": "config.yaml 不是有效的 YAML：{detail}。请检查缩进或粘贴是否完整。",
+      "invalid_import": "导入内容里没有 devices 列表（或不是列表）。请粘贴完整 config.yaml。",
+      "invalid_devices": "设备表校验失败：{detail}。请到旧 config.yaml 修正后重试。",
+      "unknown": "发生了未知错误，请查看 HA 系统日志后再试。"
+    }
+  }
+}

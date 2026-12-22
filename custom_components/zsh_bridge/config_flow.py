@@ -1,0 +1,876 @@
+"""Config Flow / Options Flow for the zsh_bridge integration."""
+from __future__ import annotations
+
+import logging
+import os
+from collections import Counter
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
+from homeassistant.core import callback
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
+
+from . import validators as v
+from .const import (
+    CONF_DEVICES,
+    CONF_GATEWAY_POLL_INTERVAL,
+    CONF_GW_DEV,
+    CONF_HOST,
+    CONF_LOCAL_KEY,
+    CONF_PASSWORD,
+    CONF_TUYA_POLL_INTERVAL,
+    CONF_USERNAME,
+    DEFAULT_GATEWAY_POLL_INTERVAL,
+    DEFAULT_TUYA_POLL_INTERVAL,
+    DEVICE_TYPES,
+    DOMAIN,
+    GATEWAY_TIMEOUT,
+    TYPE_LABELS,
+    device_transport,
+    merged_options,
+)
+from .gateway import Gateway, GatewayAuthError, GatewayConnectionError
+
+_LOGGER = logging.getLogger(__name__)
+
+_IMPORT_FILENAME = "zsh_bridge_import.yaml"
+
+_CONN_ERROR_KEYS = ("invalid_host", "cannot_connect", "invalid_auth", "unknown")
+
+
+def _password_selector() -> TextSelector:
+    return TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+
+
+def _text_selector(multiline: bool = False) -> TextSelector:
+    return TextSelector(TextSelectorConfig(multiline=multiline))
+
+
+def _select(options: list[tuple[str, str]]) -> SelectSelector:
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=[SelectOptionDict(value=value, label=label) for value, label in options],
+            mode=SelectSelectorMode.DROPDOWN,
+        )
+    )
+
+
+
+def _read_text_file(path: str) -> str:
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+_TYPE_SELECT = [
+    (t, f"{TYPE_LABELS.get(t, t)}（{t}）") for t in DEVICE_TYPES
+]
+_TRANSPORT_SELECT = [("tuya", "Zigbee（cid + dp）"), ("knx", "KNX（module + 映射）")]
+
+
+class ZshBridgeConfigFlow(ConfigFlow, domain=DOMAIN):
+    """首次添加（手动 / 从 config.yaml 导入）、重新配置与重新验证。"""
+
+    VERSION = 1
+
+    def __init__(self) -> None:
+        self._imported: dict | None = None
+        self._gateway_data: dict | None = None
+        self._tuya_data: dict | None = None
+
+    # ------------------------------------------------------------------
+    # helpers
+    # ------------------------------------------------------------------
+    async def _async_close_gateway(self, gateway) -> None:
+        session = getattr(gateway, "session", None)
+        close = getattr(session, "close", None)
+        if close is None:
+            return
+        try:
+            await self.hass.async_add_executor_job(close)
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("关闭验证用 gateway session 失败", exc_info=True)
+
+    async def _async_check_login(self, host: str, username: str, password: str) -> str | None:
+        """Return None on success, else a translation key."""
+        gateway = Gateway(host, username, password, timeout=GATEWAY_TIMEOUT)
+        try:
+            await self.hass.async_add_executor_job(gateway.login_checked)
+        except GatewayAuthError:
+            return "invalid_auth"
+        except GatewayConnectionError:
+            return "cannot_connect"
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("网关登录验证出现未知错误")
+            return "unknown"
+        finally:
+            await self._async_close_gateway(gateway)
+        return None
+
+    def _imported_or(self, key, default):
+        if self._imported is not None and key in self._imported:
+            return self._imported[key]
+        return default
+
+    # ------------------------------------------------------------------
+    # 首次配置
+    # ------------------------------------------------------------------
+    async def async_step_user(self, user_input: dict | None = None) -> ConfigFlowResult:
+        return self.async_show_menu(
+            step_id="user",
+            menu_options=["manual", "import_yaml"],
+        )
+
+    async def async_step_manual(self, user_input: dict | None = None) -> ConfigFlowResult:
+        return await self.async_step_gateway()
+
+    async def async_step_import_yaml(self, user_input: dict | None = None) -> ConfigFlowResult:
+        schema = vol.Schema(
+            {
+                vol.Optional("read_import_file", default=False): BooleanSelector(),
+                vol.Optional("config_yaml", default=""): _text_selector(multiline=True),
+            }
+        )
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+        if user_input is not None:
+            read_file = bool(user_input.get("read_import_file"))
+            text = str(user_input.get("config_yaml") or "")
+            if read_file:
+                path = self.hass.config.path(_IMPORT_FILENAME)
+                try:
+                    text = await self.hass.async_add_executor_job(_read_text_file, path)
+                except OSError:
+                    errors["base"] = "import_file_missing"
+                    placeholders["detail"] = ""
+            if not errors:
+                try:
+                    parsed = await self.hass.async_add_executor_job(v.parse_import_yaml, text)
+                except v.ImportProblem as exc:
+                    errors["base"] = exc.key
+                    placeholders["detail"] = exc.detail
+                else:
+                    self._imported = parsed
+                    return await self.async_step_import_summary()
+            if errors:
+                return self.async_show_form(
+                    step_id="import_yaml",
+                    data_schema=self.add_suggested_values_to_schema(schema, user_input),
+                    errors=errors,
+                    description_placeholders=placeholders,
+                )
+        return self.async_show_form(
+            step_id="import_yaml",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
+    async def async_step_import_summary(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        if user_input is not None:
+            return await self.async_step_gateway()
+        parsed = self._imported or {}
+        warnings = parsed.get("warnings") or []
+        placeholders = {
+            "summary": str(parsed.get("summary") or ""),
+            "warnings": "\n".join(warnings),
+        }
+        return self.async_show_form(
+            step_id="import_summary",
+            data_schema=vol.Schema({}),
+            description_placeholders=placeholders,
+        )
+
+    async def async_step_gateway(self, user_input: dict | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+        default_host = ""
+        if self._imported is not None:
+            default_host = str(self._imported.get("host") or "")
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_HOST, default=default_host): _text_selector(),
+                vol.Required(CONF_USERNAME, default="admin"): _text_selector(),
+                vol.Optional(CONF_PASSWORD, default=""): _password_selector(),
+            }
+        )
+        if user_input is not None:
+            host_input = user_input.get(CONF_HOST)
+            host, host_err = v.check_host(host_input)
+            if host_err:
+                errors[CONF_HOST] = "invalid_host"
+            else:
+                # unique_id / 去重 / 登录 / 存储统一用小写去空白后的 host
+                host = host.lower()
+            username = str(user_input.get(CONF_USERNAME) or "").strip()
+            password = str(user_input.get(CONF_PASSWORD) or "")
+            if not username:
+                errors[CONF_USERNAME] = "username_required"
+            if not password:
+                errors[CONF_PASSWORD] = "password_required"
+            if not errors:
+                err = await self._async_check_login(host, username, password)
+                if err:
+                    errors["base"] = err
+                else:
+                    await self.async_set_unique_id(host)
+                    self._abort_if_unique_id_configured()
+                    self._gateway_data = {
+                        CONF_HOST: host,
+                        CONF_USERNAME: username,
+                        CONF_PASSWORD: password,
+                    }
+                    return await self.async_step_tuya()
+            return self.async_show_form(
+                step_id="gateway",
+                data_schema=self.add_suggested_values_to_schema(schema, user_input),
+                errors=errors,
+                description_placeholders=placeholders,
+            )
+        return self.async_show_form(
+            step_id="gateway",
+            data_schema=schema,
+            description_placeholders=placeholders,
+        )
+
+    async def async_step_tuya(self, user_input: dict | None = None) -> ConfigFlowResult:
+        imported_devices = (self._imported or {}).get("devices") or []
+        has_zigbee = any("cid" in d for d in imported_devices)
+        schema = vol.Schema(
+            {
+                vol.Required("tuya_enabled", default=has_zigbee): BooleanSelector(),
+                vol.Optional(CONF_GW_DEV, default=""): _text_selector(),
+                vol.Optional(CONF_LOCAL_KEY, default=""): _password_selector(),
+            }
+        )
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            enabled = bool(user_input.get("tuya_enabled"))
+            gw_dev = str(user_input.get(CONF_GW_DEV) or "").strip()
+            local_key = str(user_input.get(CONF_LOCAL_KEY) or "").strip()
+            if enabled:
+                if not gw_dev:
+                    errors[CONF_GW_DEV] = "gw_dev_required"
+                if not local_key:
+                    errors[CONF_LOCAL_KEY] = "local_key_required"
+            if errors:
+                return self.async_show_form(
+                    step_id="tuya",
+                    data_schema=self.add_suggested_values_to_schema(schema, user_input),
+                    errors=errors,
+                )
+            self._tuya_data = {
+                CONF_GW_DEV: gw_dev if enabled else "",
+                CONF_LOCAL_KEY: local_key if enabled else "",
+                "tuya_enabled": enabled,
+            }
+            return await self.async_step_confirm()
+        return self.async_show_form(step_id="tuya", data_schema=schema)
+
+    def _confirm_placeholders(self) -> dict[str, str]:
+        gateway_data = self._gateway_data or {}
+        tuya_data = self._tuya_data or {}
+        devices = (self._imported or {}).get("devices") or []
+        knx_n = sum(1 for d in devices if "knx" in d)
+        tuya_n = len(devices) - knx_n
+        host = gateway_data.get(CONF_HOST, "")
+        if tuya_data.get("tuya_enabled"):
+            gw_dev = str(tuya_data.get(CONF_GW_DEV) or "")
+            zigbee = f"已启用（gw_dev …{gw_dev[-4:]}）"
+        else:
+            zigbee = "未启用"
+        if devices:
+            device_line = f"设备：{len(devices)} 台（KNX {knx_n} · Zigbee {tuya_n}）"
+        else:
+            device_line = "设备表为空：完成后到 集成 → 配置 → 设备表 添加设备。"
+        return {
+            "gateway": f"网关：{host} · 登录验证通过",
+            "zigbee": f"Zigbee 局域网：{zigbee}",
+            "devices": device_line,
+        }
+
+    async def async_step_confirm(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        if user_input is not None:
+            gateway_data = self._gateway_data or {}
+            tuya_data = self._tuya_data or {}
+            host = gateway_data[CONF_HOST]
+            data = {
+                CONF_HOST: host,
+                CONF_USERNAME: gateway_data[CONF_USERNAME],
+                CONF_PASSWORD: gateway_data[CONF_PASSWORD],
+                CONF_GW_DEV: tuya_data.get(CONF_GW_DEV, ""),
+                CONF_LOCAL_KEY: tuya_data.get(CONF_LOCAL_KEY, ""),
+            }
+            options = {
+                CONF_GATEWAY_POLL_INTERVAL: self._imported_or(
+                    "gateway_poll_interval", DEFAULT_GATEWAY_POLL_INTERVAL
+                ),
+                CONF_TUYA_POLL_INTERVAL: self._imported_or(
+                    "tuya_poll_interval", DEFAULT_TUYA_POLL_INTERVAL
+                ),
+                CONF_DEVICES: list((self._imported or {}).get("devices") or []),
+            }
+            return self.async_create_entry(
+                title=f"智好生活桥 ({host})", data=data, options=options
+            )
+        return self.async_show_form(
+            step_id="confirm",
+            data_schema=vol.Schema({}),
+            description_placeholders=self._confirm_placeholders(),
+        )
+
+    # ------------------------------------------------------------------
+    # reconfigure（host 只读：unique_id = host）
+    # ------------------------------------------------------------------
+    async def async_step_reconfigure(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        entry = self._get_reconfigure_entry()
+        data = dict(entry.data)
+        host = str(data.get(CONF_HOST) or "").strip().lower()
+        errors: dict[str, str] = {}
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_USERNAME, default=data.get(CONF_USERNAME, "")): _text_selector(),
+                vol.Optional(CONF_PASSWORD): _password_selector(),
+                vol.Optional(CONF_GW_DEV, default=data.get(CONF_GW_DEV, "")): _text_selector(),
+                vol.Optional(CONF_LOCAL_KEY): _password_selector(),
+            }
+        )
+        placeholders = {"host": host, "username": data.get(CONF_USERNAME, "")}
+        if user_input is not None:
+            new = dict(data)
+            new[CONF_HOST] = host
+            username = str(user_input.get(CONF_USERNAME) or "").strip()
+            if username:
+                new[CONF_USERNAME] = username
+            password = str(user_input.get(CONF_PASSWORD) or "")
+            if password:
+                new[CONF_PASSWORD] = password
+            gw_dev = str(user_input.get(CONF_GW_DEV) or "").strip()
+            if gw_dev:
+                new[CONF_GW_DEV] = gw_dev
+            local_key = str(user_input.get(CONF_LOCAL_KEY) or "").strip()
+            if local_key:
+                new[CONF_LOCAL_KEY] = local_key
+
+            err = await self._async_check_login(
+                host, new.get(CONF_USERNAME, ""), new.get(CONF_PASSWORD, "")
+            )
+            if err:
+                errors["base"] = err
+                return self.async_show_form(
+                    step_id="reconfigure",
+                    data_schema=self.add_suggested_values_to_schema(schema, user_input),
+                    errors=errors,
+                    description_placeholders=placeholders,
+                )
+            return self.async_update_reload_and_abort(entry, data=new)
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=schema,
+            description_placeholders=placeholders,
+        )
+
+    # ------------------------------------------------------------------
+    # reauth（只问密码）
+    # ------------------------------------------------------------------
+    async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        entry = self._get_reauth_entry()
+        data = dict(entry.data)
+        placeholders = {"username": data.get(CONF_USERNAME, "")}
+        schema = vol.Schema({vol.Required(CONF_PASSWORD): _password_selector()})
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            password = str(user_input.get(CONF_PASSWORD) or "")
+            err = await self._async_check_login(
+                data.get(CONF_HOST, ""), data.get(CONF_USERNAME, ""), password
+            )
+            if err:
+                errors["base"] = err
+            else:
+                new = dict(data)
+                new[CONF_PASSWORD] = password
+                return self.async_update_reload_and_abort(entry, data=new)
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> "ZshBridgeOptionsFlow":
+        return ZshBridgeOptionsFlow()
+
+
+# ---------------------------------------------------------------------------
+# Options flow
+# ---------------------------------------------------------------------------
+_DEVICE_CHOICE = "device_choice"
+_NEW_DEVICE = "__new__"
+_DELETE_DEVICE = "delete_device"
+
+
+class ZshBridgeOptionsFlow(OptionsFlowWithReload):
+    """菜单式 Options：轮询参数 / 设备表 / YAML 导入导出。"""
+
+    def __init__(self) -> None:
+        self._edit_aid: str | None = None
+        self._view_transport: str | None = None
+        self._draft_name: str | None = None
+        self._draft_type: str | None = None
+        self._pending_switch: dict | None = None
+        self._pending_yaml: dict | None = None
+
+    # ------------------------------------------------------------------
+    # helpers
+    # ------------------------------------------------------------------
+    def _options(self) -> dict:
+        return merged_options(self.config_entry)
+
+    def _devices(self) -> list[dict]:
+        return list(self._options().get(CONF_DEVICES) or [])
+
+    def _device(self, aid: str | None) -> dict | None:
+        if not aid:
+            return None
+        for dev in self._devices():
+            if dev.get("aid") == aid:
+                return dev
+        return None
+
+    def _save_devices(self, devices: list[dict]) -> ConfigFlowResult:
+        options = self._options()
+        options[CONF_DEVICES] = devices
+        return self.async_create_entry(title="", data=options)
+
+    # ------------------------------------------------------------------
+    # 首页菜单
+    # ------------------------------------------------------------------
+    async def async_step_init(self, user_input: dict | None = None) -> ConfigFlowResult:
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["params", "devices", "yaml", "close"],
+        )
+
+    async def async_step_close(self, user_input: dict | None = None) -> ConfigFlowResult:
+        return self.async_create_entry(title="", data=self._options())
+
+    # ------------------------------------------------------------------
+    # 轮询参数
+    # ------------------------------------------------------------------
+    async def async_step_params(self, user_input: dict | None = None) -> ConfigFlowResult:
+        options = self._options()
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    CONF_GATEWAY_POLL_INTERVAL,
+                    default=options.get(
+                        CONF_GATEWAY_POLL_INTERVAL, DEFAULT_GATEWAY_POLL_INTERVAL
+                    ),
+                ): vol.Any(int, str),
+                vol.Required(
+                    CONF_TUYA_POLL_INTERVAL,
+                    default=options.get(CONF_TUYA_POLL_INTERVAL, DEFAULT_TUYA_POLL_INTERVAL),
+                ): vol.Any(int, str),
+            }
+        )
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+        if user_input is not None:
+            values, problems = v.validate_poll_params(user_input)
+            if problems:
+                for p in problems:
+                    errors.setdefault(p.field, p.key)
+                placeholders["detail"] = problems[0].detail
+                return self.async_show_form(
+                    step_id="params",
+                    data_schema=self.add_suggested_values_to_schema(schema, user_input),
+                    errors=errors,
+                    description_placeholders=placeholders,
+                )
+            options = dict(options)
+            options.update(values)
+            return self.async_create_entry(title="", data=options)
+        return self.async_show_form(step_id="params", data_schema=schema)
+
+    # ------------------------------------------------------------------
+    # 设备表：选设备
+    # ------------------------------------------------------------------
+    async def async_step_devices(self, user_input: dict | None = None) -> ConfigFlowResult:
+        devices = self._devices()
+        choice_options = [
+            SelectOptionDict(value=_NEW_DEVICE, label="➕ 新增设备…")
+        ]
+        for dev in devices:
+            choice_options.append(
+                SelectOptionDict(
+                    value=str(dev.get("aid")),
+                    label=f"{dev.get('name', dev.get('aid'))}（{dev.get('aid')}）",
+                )
+            )
+        schema = vol.Schema(
+            {
+                vol.Required(_DEVICE_CHOICE): SelectSelector(
+                    SelectSelectorConfig(
+                        options=choice_options, mode=SelectSelectorMode.DROPDOWN
+                    )
+                )
+            }
+        )
+        if user_input is not None:
+            choice = user_input.get(_DEVICE_CHOICE)
+            if choice == _NEW_DEVICE:
+                self._edit_aid = None
+                self._view_transport = None
+                self._draft_name = None
+                self._draft_type = None
+                return await self.async_step_device_new()
+            dev = self._device(choice)
+            if dev is None:
+                return self.async_show_form(
+                    step_id="devices",
+                    data_schema=schema,
+                    errors={"base": "device_not_found"},
+                )
+            self._edit_aid = str(dev.get("aid"))
+            self._view_transport = device_transport(dev)
+            self._draft_name = None
+            self._draft_type = None
+            return await self.async_step_device_edit()
+        return self.async_show_form(step_id="devices", data_schema=schema)
+
+    async def async_step_device_new(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        schema = vol.Schema(
+            {vol.Required("transport", default="tuya"): _select(_TRANSPORT_SELECT)}
+        )
+        if user_input is not None:
+            self._edit_aid = None
+            self._view_transport = str(user_input.get("transport") or "tuya")
+            return await self.async_step_device_edit()
+        return self.async_show_form(step_id="device_new", data_schema=schema)
+
+    def _device_schema(self, dev: dict | None, transport: str) -> vol.Schema:
+        fields: dict = {}
+        if dev is None:
+            fields[vol.Required("aid", default="")] = _text_selector()
+        fields[vol.Required("name", default=(dev or {}).get("name", self._draft_name or ""))] = (
+            _text_selector()
+        )
+        fields[
+            vol.Required("type", default=(dev or {}).get("type", self._draft_type or "light"))
+        ] = _select(_TYPE_SELECT)
+        fields[vol.Required("transport", default=transport)] = _select(_TRANSPORT_SELECT)
+        if transport == "knx":
+            fields[vol.Required("module", default=str((dev or {}).get("module") or ""))] = (
+                _text_selector()
+            )
+            fields[
+                vol.Required("state_dp", default=str((dev or {}).get("state_dp") or "1"))
+            ] = _text_selector()
+            fields[vol.Optional("temp_dp", default=str((dev or {}).get("temp_dp") or ""))] = (
+                _text_selector()
+            )
+            fields[
+                vol.Optional(
+                    "temp_min",
+                    default=(dev or {}).get("temp_min", ""),
+                )
+            ] = vol.Any(int, str, None)
+            fields[
+                vol.Optional(
+                    "temp_max",
+                    default=(dev or {}).get("temp_max", ""),
+                )
+            ] = vol.Any(int, str, None)
+            fields[
+                vol.Required(
+                    "knx_yaml", default=v.format_knx_map((dev or {}).get("knx") or {})
+                )
+            ] = _text_selector(multiline=True)
+        else:
+            fields[vol.Required("cid", default=str((dev or {}).get("cid") or ""))] = _text_selector()
+            fields[vol.Required("dp", default=str((dev or {}).get("dp") or ""))] = _text_selector()
+            fields[
+                vol.Required(
+                    "state_dp",
+                    default=str((dev or {}).get("state_dp") or (dev or {}).get("dp") or ""),
+                )
+            ] = _text_selector()
+            fields[vol.Optional("temp_dp", default=str((dev or {}).get("temp_dp") or ""))] = (
+                _text_selector()
+            )
+            fields[vol.Optional("temp_min", default=(dev or {}).get("temp_min", ""))] = vol.Any(
+                int, str, None
+            )
+            fields[vol.Optional("temp_max", default=(dev or {}).get("temp_max", ""))] = vol.Any(
+                int, str, None
+            )
+        fields[vol.Optional(_DELETE_DEVICE, default=False)] = BooleanSelector()
+        return vol.Schema(fields)
+
+    def _device_placeholders(self, dev: dict | None, transport: str) -> dict[str, str]:
+        return {
+            "aid": str((dev or {}).get("aid") or "（新设备）"),
+            "type": str((dev or {}).get("type") or self._draft_type or "light"),
+            "transport": "KNX" if transport == "knx" else "Zigbee",
+        }
+
+    def _show_device_form(
+        self,
+        dev: dict | None,
+        transport: str,
+        suggested: dict | None = None,
+        errors: dict | None = None,
+        detail: str = "",
+    ) -> ConfigFlowResult:
+        schema = self._device_schema(dev, transport)
+        if suggested:
+            schema = self.add_suggested_values_to_schema(schema, suggested)
+        return self.async_show_form(
+            step_id="device_edit",
+            data_schema=schema,
+            errors=errors or {},
+            description_placeholders={
+                **self._device_placeholders(dev, transport),
+                "detail": detail,
+            },
+        )
+
+    async def async_step_device_edit(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        dev = self._device(self._edit_aid)
+        transport = self._view_transport or (
+            device_transport(dev) if dev is not None else "tuya"
+        )
+
+        if user_input is None:
+            return self._show_device_form(dev, transport)
+
+        submitted_transport = str(user_input.get("transport") or transport)
+        if submitted_transport not in ("knx", "tuya"):
+            submitted_transport = transport
+
+        # 已有设备切换传输：先确认；确认后清空另一侧映射字段。
+        if dev is not None and submitted_transport != transport:
+            self._pending_switch = {
+                "name": str(user_input.get("name") or ""),
+                "type": str(user_input.get("type") or "light"),
+                "transport": submitted_transport,
+            }
+            return await self.async_step_device_transport_confirm()
+
+        # 新设备改传输：无需确认（还没有旧字段）
+        if dev is None and submitted_transport != transport:
+            self._view_transport = submitted_transport
+            self._draft_name = str(user_input.get("name") or "")
+            self._draft_type = str(user_input.get("type") or "light")
+            return await self.async_step_device_edit()
+
+        # 删除设备
+        if bool(user_input.get(_DELETE_DEVICE)):
+            if dev is None:
+                return self._show_device_form(
+                    dev, transport, errors={"base": "device_must_be_object"}
+                )
+            return await self.async_step_device_delete_confirm()
+
+        return self._process_device_submit(dev, transport, user_input)
+
+    def _process_device_submit(
+        self, dev: dict | None, transport: str, user_input: dict
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        detail = ""
+        raw: dict = {
+            "name": user_input.get("name"),
+            "type": user_input.get("type"),
+        }
+        if dev is None:
+            raw["aid"] = user_input.get("aid")
+        else:
+            raw["aid"] = dev.get("aid")
+
+        if transport == "knx":
+            raw["module"] = user_input.get("module")
+            raw["state_dp"] = user_input.get("state_dp")
+            knx, knx_probs = v.parse_knx_text(user_input.get("knx_yaml"))
+            for p in knx_probs:
+                errors.setdefault(p.field, p.key)
+                detail = detail or p.detail
+            raw["knx"] = knx
+            if str(user_input.get("temp_dp") or "").strip():
+                raw["temp_dp"] = user_input.get("temp_dp")
+                raw["temp_min"] = user_input.get("temp_min")
+                raw["temp_max"] = user_input.get("temp_max")
+        else:
+            raw["cid"] = user_input.get("cid")
+            raw["dp"] = user_input.get("dp")
+            raw["state_dp"] = user_input.get("state_dp")
+            if str(user_input.get("temp_dp") or "").strip():
+                raw["temp_dp"] = user_input.get("temp_dp")
+                raw["temp_min"] = user_input.get("temp_min")
+                raw["temp_max"] = user_input.get("temp_max")
+
+        normalized, problems = v.normalize_device(raw, None)
+        for p in problems:
+            field = p.field or "base"
+            if field == "knx":
+                field = "knx_yaml"
+            errors.setdefault(field, p.key)
+            detail = detail or p.detail
+
+        listed = self._devices()
+        if dev is None and normalized.get("aid"):
+            if any(d.get("aid") == normalized["aid"] for d in listed):
+                errors.setdefault("aid", "duplicate_aid")
+                detail = detail or normalized["aid"]
+
+        if errors:
+            return self._show_device_form(
+                dev, transport, suggested=user_input, errors=errors, detail=detail
+            )
+
+        new_devices = [dict(d) for d in listed]
+        if dev is None:
+            new_devices.append(normalized)
+        else:
+            for i, d in enumerate(new_devices):
+                if d.get("aid") == dev.get("aid"):
+                    new_devices[i] = normalized
+                    break
+        counts = Counter(d.get("cid") for d in new_devices if d.get("cid"))
+        for cid, n in counts.items():
+            if n > 1:
+                _LOGGER.warning(
+                    "同一 cid 已被 %d 个 aid 使用，确认是否多回路。cid=%s", n, cid
+                )
+        return self._save_devices(new_devices)
+
+    async def async_step_device_transport_confirm(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        pending = self._pending_switch or {}
+        target = pending.get("transport", "tuya")
+        if user_input is not None:
+            if not user_input.get("confirm_switch"):
+                return await self.async_step_devices()
+            self._view_transport = target
+            self._draft_name = pending.get("name") or None
+            self._draft_type = pending.get("type") or None
+            self._pending_switch = None
+            return await self.async_step_device_edit()
+        schema = vol.Schema(
+            {vol.Required("confirm_switch", default=False): BooleanSelector()}
+        )
+        return self.async_show_form(
+            step_id="device_transport_confirm",
+            data_schema=schema,
+            description_placeholders={
+                "name": str(pending.get("name") or ""),
+                "transport": "KNX" if target == "knx" else "Zigbee",
+            },
+        )
+
+    async def async_step_device_delete_confirm(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        dev = self._device(self._edit_aid)
+        if dev is None:
+            return await self.async_step_devices()
+        if user_input is not None:
+            new_devices = [dict(d) for d in self._devices() if d.get("aid") != dev.get("aid")]
+            self._edit_aid = None
+            self._view_transport = None
+            return self._save_devices(new_devices)
+        return self.async_show_form(
+            step_id="device_delete_confirm",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "name": str(dev.get("name") or ""),
+                "aid": str(dev.get("aid") or ""),
+            },
+        )
+
+    # ------------------------------------------------------------------
+    # YAML 导入 / 导出
+    # ------------------------------------------------------------------
+    async def async_step_yaml(self, user_input: dict | None = None) -> ConfigFlowResult:
+        export_yaml = v.export_options_yaml(self._options())
+        schema = vol.Schema(
+            {vol.Optional("config_yaml", default=""): _text_selector(multiline=True)}
+        )
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {"export_yaml": export_yaml}
+        if user_input is not None:
+            text = str(user_input.get("config_yaml") or "")
+            if not text.strip():
+                errors["base"] = "invalid_import"
+                placeholders["detail"] = ""
+            else:
+                try:
+                    parsed = await self.hass.async_add_executor_job(v.parse_import_yaml, text)
+                except v.ImportProblem as exc:
+                    errors["base"] = exc.key
+                    placeholders["detail"] = exc.detail
+                else:
+                    new_options = v.options_from_import(parsed)
+                    self._pending_yaml = new_options
+                    self._pending_yaml_summary = v.compare_summary(
+                        self._options(), new_options
+                    )
+                    return await self.async_step_yaml_confirm()
+            return self.async_show_form(
+                step_id="yaml",
+                data_schema=self.add_suggested_values_to_schema(schema, user_input),
+                errors=errors,
+                description_placeholders=placeholders,
+            )
+        return self.async_show_form(
+            step_id="yaml", data_schema=schema, description_placeholders=placeholders
+        )
+
+    async def async_step_yaml_confirm(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        if user_input is not None:
+            if self._pending_yaml is None:
+                return await self.async_step_yaml()
+            return self.async_create_entry(title="", data=self._pending_yaml)
+        return self.async_show_form(
+            step_id="yaml_confirm",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "summary": getattr(self, "_pending_yaml_summary", "")
+            },
+        )

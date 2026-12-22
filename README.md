@@ -1,4 +1,96 @@
-# zsh-bridge —— 智好生活全屋（KNX + Zigbee）本地桥 · 纯 NAS 版
+# zsh_bridge —— 智好生活全屋（KNX + Zigbee）本地桥 · Home Assistant 自定义集成
+
+从 v1.0 起，主路径是 **Home Assistant 自定义集成**（HACS 可装，目录 `custom_components/zsh_bridge`）：
+HA 里直接出现 8 台设备的主实体，全程本地执行，**不经涂鸦云**。
+
+- KNX：网关 HTTP API（`controlKnx` / `queryKnx`，8s 轮一个 module）
+- Zigbee：网关 `:6668` 涂鸦 LAN v3.5（tinytuya，网关 localKey + `cid`）
+- 当前 8 台设备 → 6 `climate`（5 空调 + 地暖）+ 1 `fan`（新风）+ 1 `light`（示例灯）；窗帘 → `cover`
+- **不再有**独立 8080 Web 控制台 / 容器 / MQTT discovery / 巴法云（小爱 / 米家）；
+  旧 `zsh_bridge/` 包与部署保留，仅作参考与回滚（见文末 legacy 段）
+- 设计 + 118 条验收：[docs/ha-design.md](docs/ha-design.md)
+
+环境：Home Assistant **2026.8.3**（Docker 版，无 Add-on 商店）+ 已装 HACS。
+
+## 安装
+
+### HACS 自定义仓库（推荐）
+
+1. HACS → 右上 `⋮` → **自定义存储库（Custom repositories）** → 填
+   `https://github.com/liwenjia6013/zsh_bridge` → 类别选 **Integration** → 添加。
+2. HACS 搜索 **zsh_bridge** → 下载（HACS 不强制 GitHub Release；无 release 用默认分支）。
+   会装到 `/config/custom_components/zsh_bridge/`。
+3. **重启 Home Assistant**（设置 → 系统 → 重新启动）。
+
+### 手动安装
+
+把仓库里的 `custom_components/zsh_bridge/` 整个目录复制到 HA 的
+`/config/custom_components/zsh_bridge/`（Docker：`docker cp custom_components/zsh_bridge <ha容器>:/config/custom_components/zsh_bridge`），
+然后重启 HA。
+
+**依赖**：`manifest.json` 精确 pin `tinytuya==1.22.0`，HA 会用 uv 自动安装（`requests` / PyYAML 是 HA
+核心自带，不列）。HA 需要能访问 PyPI；直连慢/不稳时在 HA 容器环境配
+`UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/`。**不装** paho / MQTT 客户端。
+
+## 添加集成（Config Flow）
+
+设置 → 设备与服务 → **添加集成** → 搜 **智好生活桥** / `zsh_bridge`：
+
+1. **选择方式**：`手动配置` 或 `从现有 config.yaml 导入（推荐）`。
+2. `1/2 · 网关连接`：网关地址（只填 IP/主机名）、网关用户名（默认 admin）、网关密码。
+   提交时实调 `Gateway.login()`：`cannot_connect` / `invalid_auth` 会停在原步骤。
+3. `2/2 · Zigbee 局域网（Tuya 6668）`：启用开关 + `GW_DEV` + `localKey`（这里不连 6668；
+   没有 Zigbee 设备可关闭，之后在「重新配置」里补）。
+4. **确认** → 创建 entry → 立即 setup（失败 → HA 自动重试；凭据被拒 → 重新验证）。
+
+导入路径：粘贴旧 `config/config.yaml` 全文（或复制为 `/config/zsh_bridge_import.yaml` 后勾选读取）。
+只读取 `devices` / `gateway.poll_interval` / `tuya.poll_interval`；`mqtt.*` / `web.*` / 旧 bemfa 段忽略。
+**凭据不写在 config.yaml 里**，下一步单独填（`GW_USER` / `GW_PASS` / `GW_DEV` / `GW_LOCAL_KEY`）。
+配置成功后：8 台设备 + 1 个网关 hub；8 个主实体（`climate`×6、`fan`×1、`light`×1），无额外重复实体。
+
+## 配置（Configure / Options）
+
+集成卡片 → **配置** → 菜单：
+
+1. **轮询参数**：`gateway_poll_interval`（默认 8s）、`tuya_poll_interval`（默认 20s）；保存后自动 reload。
+2. **设备表**：选设备编辑 / `➕ 新增设备…`；KNX 映射是多行 YAML 文本框；可改 name / 映射 / 类型，
+   **aid 创建后不可改**；删除要确认。改完自动 reload（不用重启 HA）。
+3. **从 config.yaml 导入 / 导出**：先摘要后确认（整体替换）；导出 YAML 只含 `devices` + 2 个轮询参数，不含凭据。
+
+凭据修改走集成条目 `⋯` → **重新配置**（host 只读；要换网关地址：导出 YAML → 删除集成 → 新 host
+重新添加 → 导入）或 **重新验证**（只问密码）。
+
+## 从旧 zsh-bridge 迁移（避免同 localKey 双连）
+
+0. 备份旧 `config/config.yaml`、`config/secrets.env`（只读备份，不提交）。
+1. 按上面装好集成并重启 HA，**先不要创建 entry**。
+2. **停旧 zsh-bridge**（必须在创建 entry 前）：
+   - NAS（compose）：`cd /volume1/docker/zsh-bridge && docker compose stop zsh-bridge`
+     （mosquitto 只为旧桥做 discovery 时可一并停）。
+   - 本机：`docker stop zsh-bridge`；再 `docker update --restart=no zsh-bridge`，确认 `docker ps | grep zsh-bridge` 无输出。
+3. 在 HA 添加集成 → **从现有 config.yaml 导入** → 粘贴旧 config.yaml → 填 `secrets.env` 里的凭据 → 确认。
+4. 验证：8 台设备 + hub、`climate`×6 / `fan`×1 / `light`×1；控制 1 台空调看报文，等 8s×7 module 一轮后看状态回读。
+5. 清旧 **MQTT discovery** 实体：设置 → 设备与服务 → MQTT → 设备 → 删旧的 `zhsh_*` 设备（8 台）；
+   若 MQTT 集成只被旧桥使用可移除/禁用。旧 `zhsh_*` 是 retained，只停旧桥不会自动消失。
+   **旧 bridge 的巴法云（小爱 / 米家）入口随旧 bridge 一起停用。**
+6. 收尾：旧部署目录里禁用 zsh-bridge 服务（别删文件），旧镜像保留作回滚。旧 Web 8080 不再需要。
+
+**回滚**：HA 删除 zsh_bridge entry → 旧目录 `docker compose up -d zsh-bridge`（或 `docker start zsh-bridge`）
+→ 旧 8080 / MQTT discovery 恢复；旧 config 未改。回滚后务必不要再保留 HA 的 entry（会双连）。
+
+**网络未验证**：HA Docker 必须能到网关 `80`（HTTP）与 `6668`（Tuya）。不通时检查：
+`docker exec -it <ha容器> sh -c 'nc -vz 192.168.1.2 6668'`（或 `wget -qO- http://192.168.1.2/`）；标为待用户验证。
+
+**未验证**：真实 HA 实例里 HACS 端到端安装、真实网关 `queryKnx/subdev_query` 形状、真实 6668 并发、
+Docker HA 网络；以上为 API 级 pytest + hass fixture 验证，详见 `docs/ha-design.md` §13。
+
+---
+
+## 旧 standalone Web 控制台 / 容器（legacy，仅回滚）
+
+> 下面是旧独立桥（8080 Web 控制台 + MQTT discovery + 巴法云 + mosquitto）的文档，**不是当前主路径**。
+> 用户已明确新集成**不要巴法云 / 小爱 / 米家**；旧 bridge 的巴法云入口随旧 bridge 一起停用。
+> 旧代码/镜像/部署目录保留作回滚；当前 HA 集成不要启动这一套。
 
 替代原 ESP32 固件的**纯 NAS** 方案：一个 Docker 容器把所有控制逻辑接过来，
 **完全本地执行**（不经涂鸦云），同时保留**小爱/米家（巴法云）**入口。
@@ -21,7 +113,7 @@ Home Assistant（你的 NAS 容器）──MQTT──▶ zsh-bridge 容器 ─�
 
 ---
 
-## 1. 部署（NAS）
+### 1. 部署（NAS）
 
 ```bash
 # 把整个目录传到 NAS，例如 /volume1/docker/zsh-bridge
@@ -49,7 +141,7 @@ docker compose logs -f zsh-bridge
 [bemfa] 巴法云已连接，订阅 2 主题
 ```
 
-### Web 控制台（不需要 HA 就能看桥接状态）
+#### Web 控制台（不需要 HA 就能看桥接状态）
 
 容器自带一个 Web 界面，默认监听 `8080`（compose 已映射 `8080:8080`，可在 `config.yaml` 的 `web.port` 改）：
 
@@ -79,7 +171,7 @@ http://<NAS-IP>:8080/          （本机 docker 测试: http://127.0.0.1:8080/�
 
 > 仅内网使用，没有登录鉴权（和原 ESP32 配置页一样）。需要对外暴露请自行加反向代理 + 认证。
 
-### 在 Home Assistant 里接入 MQTT
+#### 在 Home Assistant 里接入 MQTT
 
 你 NAS 上的 HA 是 Docker 版（没有加载项商店），所以 Mosquitto 是上面 compose 里的独立容器。
 
@@ -89,7 +181,7 @@ http://<NAS-IP>:8080/          （本机 docker 测试: http://127.0.0.1:8080/�
 
 > 想加鉴权：mosquitto 里改 `allow_anonymous false` + `password_file`，zsh-bridge 的 secrets.env 里设 `MQTT_USER/MQTT_PASS`，HA 的 MQTT 集成填同一组账号即可。
 
-### 小爱 / 米家
+#### 小爱 / 米家
 
 - 米家 App：我的 → 其他平台设备 → 巴法云（原绑定保留，无需重配）
 - 巴法云主题名后三位必须是设备类型：`001` 插座 / `002` 灯 / `005` 空调 / `006` 开关 / `009` 窗帘
@@ -97,9 +189,9 @@ http://<NAS-IP>:8080/          （本机 docker 测试: http://127.0.0.1:8080/�
 
 ---
 
-## 2. 配置文件说明
+### 2. 配置文件说明
 
-### config/config.example.yaml → 复制为 config/config.yaml
+#### config/config.example.yaml → 复制为 config/config.yaml
 
 ```yaml
 gateway:
@@ -146,7 +238,7 @@ devices:
 - 设备表从哪来：网关导出（`loadModules` 拿模块列表、`exportConfig` 拿 KNX 地址）；`config.example.yaml` 是占位示例。Web 的 `#/scan` 可以按需扫描网关当前在线的 Zigbee 子设备与 KNX 模块并标出未桥接。
 - `config/config.yaml`（你的实际配置，含内网地址/cid 等）在 `.gitignore` 中，**不入库**；`config/config.yaml.bak` 与临时文件也已忽略。
 
-### config/secrets.env（凭据，**不进镜像、不进 git**）
+#### config/secrets.env（凭据，**不进镜像、不进 git**）
 
 ```
 GW_USER=admin
@@ -158,7 +250,7 @@ BEMFA_UID=******                    # 巴法云私钥；留空 = 禁用小爱/�
 
 ---
 
-## 3. 怎么加 Zigbee 灯 / 窗帘回路
+### 3. 怎么加 Zigbee 灯 / 窗帘回路
 
 1. 列出网关下子设备并看它们的 dp（只读，安全）：
 
@@ -177,7 +269,7 @@ BEMFA_UID=******                    # 巴法云私钥；留空 = 禁用小爱/�
 
 ---
 
-## 4. 本地开发 / 冒烟测试（Mac 上）
+### 4. 本地开发 / 冒烟测试（Mac 上）
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
@@ -198,7 +290,7 @@ CONFIG_DIR=./test-config .venv/bin/python -m zsh_bridge
 
 ---
 
-## 5. 本机 Docker 测试 & 镜像导出（可选）
+### 5. 本机 Docker 测试 & 镜像导出（可选）
 
 装了 Docker Desktop（Mac）后可以在本机完整预演部署态：
 
@@ -229,14 +321,14 @@ docker compose up -d
 
 注意：**同一时间只能有一个客户端用同一个 BEMFA_UID**（本机测试容器与 NAS 容器别同时开）；本机测试时不要和 NAS 上已运行的实例并存。
 
-## 6. 从 ESP32 迁移
+### 6. 从 ESP32 迁移
 
 1. **先停用 ESP32**（断电或改掉它的巴法云 uid），否则板子和本容器用同一个 uid 抢巴法云连接、同一条指令会执行两次。
 2. 起本 compose，确认日志里三路（gateway/bemfa/mqtt）都连上。
 3. HA 里加 MQTT 集成即可。
 4. 原板子的配置页/热点不再需要，可以重新刷回或闲置。
 
-## 目录
+### 目录
 
 ```
 Dockerfile / docker-compose.yml / requirements.txt

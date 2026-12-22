@@ -1,0 +1,19 @@
+{
+  "domain": "zsh_bridge",
+  "name": "智好生活桥",
+  "version": "1.0.0",
+  "config_flow": true,
+  "documentation": "https://github.com/liwenjia6013/zsh_bridge",
+  "issue_tracker": "https://github.com/liwenjia6013/zsh_bridge/issues",
+  "codeowners": [
+    "@liwenjia6013"
+  ],
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "requirements": [
+    "tinytuya==1.22.0"
+  ],
+  "loggers": [
+    "tinytuya"
+  ]
+}

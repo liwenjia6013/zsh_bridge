@@ -1,0 +1,91 @@
+"""Fake Gateway / TuyaLocal used by the HA 2026.8.3 integration tests."""
+from __future__ import annotations
+
+from custom_components.zsh_bridge.gateway import GatewayAuthError, GatewayConnectionError
+
+
+class FakeSession:
+    def __init__(self) -> None:
+        self.closed = 0
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+class FakeGateway:
+    instances: list["FakeGateway"] = []
+    login_behavior = "ok"
+
+    def __init__(self, host, user, password, timeout=6.0):
+        self.host = host
+        self.user = user
+        self.password = password
+        self.timeout = timeout
+        self.session = FakeSession()
+        self.query_calls: list[str] = []
+        self.control_calls: list[tuple] = []
+        self.data_by_module: dict = {
+            "255": {"1": 1, "2": 26, "4": 3, "5": 3},
+            "256": {"1": 0, "2": 24, "4": 2, "5": 1},
+            "257": {"1": 1, "2": 25, "4": 1, "5": 5},
+            "258": {"1": 0},
+            "259": {"1": 1},
+            "261": {"1": 1, "32": 28},
+            "262": {"39": 1, "102": 5},
+        }
+        self.query_none = False
+        self.raise_auth = False
+        self.raise_conn = False
+        self.control_ok = True
+        FakeGateway.instances.append(self)
+
+    # config flow validation
+    def login_checked(self):
+        if FakeGateway.login_behavior == "auth":
+            raise GatewayAuthError("fake auth")
+        if FakeGateway.login_behavior == "conn":
+            raise GatewayConnectionError("fake conn")
+        return True
+
+    def login(self):
+        return True
+
+    def query_knx(self, module):
+        self.query_calls.append(module)
+        if self.raise_auth:
+            raise GatewayAuthError("fake auth")
+        if self.raise_conn:
+            raise GatewayConnectionError("fake conn")
+        if self.query_none:
+            return None
+        return dict(self.data_by_module.get(str(module), {}))
+
+    def control_knx(self, addr, dtype, value):
+        self.control_calls.append((addr, dtype, value))
+        return self.control_ok
+
+
+class FakeTuya:
+    instances: list["FakeTuya"] = []
+
+    def __init__(self, dev_id, host, local_key, timeout=4.0):
+        self.dev_id = dev_id
+        self.host = host
+        self.local_key = local_key
+        self.timeout = timeout
+        self.status_calls: list = []
+        self.set_calls: list = []
+        self.none = False
+        self.set_ok = True
+        self.dps_by_cid = {"a4c1380000000000": {"25": True}}
+        FakeTuya.instances.append(self)
+
+    def status_many(self, cids):
+        self.status_calls.append(list(cids))
+        if self.none:
+            return {}
+        return {c: dict(self.dps_by_cid.get(c, {})) for c in cids}
+
+    def set_dp(self, cid, dp, value):
+        self.set_calls.append((cid, str(dp), value))
+        return self.set_ok

@@ -1,0 +1,216 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add Zsh Bridge",
+        "description": "Connect your local Zhihao Life gateway (KNX HTTP + Zigbee 6668). Everything stays on the local network. You can import the existing config.yaml.",
+        "menu_options": {
+          "manual": "Manual setup",
+          "import_yaml": "Import from existing config.yaml (recommended)"
+        }
+      },
+      "import_yaml": {
+        "title": "Import config.yaml",
+        "description": "Paste the full old config/config.yaml. Only devices, gateway.poll_interval and tuya.poll_interval are read; mqtt and web sections are ignored. Credentials are asked for in the next steps. You can also copy the file to /config/zsh_bridge_import.yaml and tick the box.",
+        "data": {
+          "config_yaml": "Paste full config.yaml",
+          "read_import_file": "Read /config/zsh_bridge_import.yaml"
+        },
+        "data_description": {
+          "config_yaml": "Multiline text; a summary is shown before continuing.",
+          "read_import_file": "Tick to leave the text box empty."
+        }
+      },
+      "import_summary": {
+        "title": "Import summary",
+        "description": "{summary}\n{warnings}"
+      },
+      "gateway": {
+        "title": "1/2 · Gateway connection",
+        "description": "Uses the gateway HTTP API (login, controlKnx / queryKnx). Enter only an IP or hostname, without http:// or a port.",
+        "data": {
+          "host": "Gateway address",
+          "username": "Gateway username",
+          "password": "Gateway password"
+        },
+        "data_description": {
+          "host": "Bare IP or hostname, e.g. 192.168.1.2.",
+          "password": "Never shown again."
+        }
+      },
+      "tuya": {
+        "title": "2/2 · Zigbee LAN (Tuya 6668)",
+        "description": "Lights and curtains are controlled through the gateway port 6668 (Tuya LAN v3.5). Disable this step if you have no Zigbee devices.",
+        "data": {
+          "tuya_enabled": "Enable Zigbee local protocol (Tuya 6668)",
+          "gw_dev": "Gateway device ID (GW_DEV)",
+          "local_key": "localKey (GW_LOCAL_KEY)"
+        },
+        "data_description": {
+          "tuya_enabled": "No 6668 connection is made during setup; only after the entry is loaded.",
+          "local_key": "Never shown again."
+        }
+      },
+      "confirm": {
+        "title": "Confirm",
+        "description": "{gateway}\n{zigbee}\n{devices}\n\nSubmitting creates the integration and starts local polling."
+      },
+      "reconfigure": {
+        "title": "Reconfigure",
+        "description": "Gateway address (read-only): {host}. Change credentials here (username / password / Tuya localKey). To change the address: export YAML → delete the integration → add again with the new host → import. Leave a field blank to keep its current value.",
+        "data": {
+          "username": "Gateway username",
+          "password": "Gateway password (blank = keep)",
+          "gw_dev": "Gateway device ID (GW_DEV)",
+          "local_key": "localKey (blank = keep)"
+        },
+        "data_description": {
+          "password": "Leave blank to keep the current value.",
+          "local_key": "Leave blank to keep the current value."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-enter gateway password",
+        "description": "The gateway login was rejected. Enter the gateway password again. Username: {username}",
+        "data": {
+          "password": "Gateway password"
+        },
+        "data_description": {
+          "password": "Never shown again."
+        }
+      }
+    },
+    "error": {
+      "invalid_host": "Enter only an IP or hostname, e.g. 192.168.1.2 (no http:// or port).",
+      "cannot_connect": "Cannot reach the gateway. Check that Home Assistant can access this address and the gateway is powered.",
+      "invalid_auth": "Gateway login failed: wrong username or password.",
+      "unknown": "Unknown error, check the Home Assistant log.",
+      "username_required": "Enter the gateway username.",
+      "password_required": "Enter the gateway password.",
+      "gw_dev_required": "Enter the gateway device ID (GW_DEV).",
+      "local_key_required": "Zigbee needs the localKey (GW_LOCAL_KEY).",
+      "invalid_yaml": "config.yaml is not valid YAML: {detail}",
+      "invalid_import": "The imported text has no devices list. Paste the complete config.yaml.",
+      "invalid_devices": "Device validation failed: {detail}",
+      "import_file_missing": "File not found: /config/zsh_bridge_import.yaml"
+    },
+    "abort": {
+      "already_configured": "This gateway is already configured.",
+      "reauth_successful": "Re-authentication successful.",
+      "reconfigure_successful": "Reconfiguration successful."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Zsh Bridge · Configure",
+        "description": "Poll intervals and devices. Changes take effect after an automatic reload; no HA restart needed. Credentials: use Reconfigure.",
+        "menu_options": {
+          "params": "Poll intervals",
+          "devices": "Devices",
+          "yaml": "Import / export config.yaml",
+          "close": "Done / cancel"
+        }
+      },
+      "params": {
+        "title": "Poll intervals",
+        "description": "KNX queries one module every X seconds (rotating); Zigbee calls status_many every Y seconds. Changes reload immediately. Defaults: 8 / 20 seconds.",
+        "data": {
+          "gateway_poll_interval": "KNX poll interval (s)",
+          "tuya_poll_interval": "Zigbee poll interval (s)"
+        }
+      },
+      "devices": {
+        "title": "Devices",
+        "description": "Pick a device to edit, or add one. aid is the unique id; delete and re-create to change it.",
+        "data": {
+          "device_choice": "Choose device or add"
+        }
+      },
+      "device_new": {
+        "title": "Add device · transport",
+        "description": "Zigbee needs cid + dp; KNX needs a module and a DP map.",
+        "data": {
+          "transport": "Transport"
+        }
+      },
+      "device_edit": {
+        "title": "Edit device",
+        "description": "Current: {aid} · type {type} · transport {transport}. aid is the unique id and cannot change after creation.",
+        "data": {
+          "aid": "aid",
+          "name": "Name",
+          "type": "Type",
+          "transport": "Transport",
+          "module": "KNX module ID",
+          "state_dp": "State DP",
+          "temp_dp": "Temperature setpoint DP (optional)",
+          "temp_min": "Min temperature",
+          "temp_max": "Max temperature",
+          "knx_yaml": "KNX map (YAML)",
+          "cid": "Zigbee node id (cid)",
+          "dp": "dp",
+          "delete_device": "Delete this device"
+        },
+        "data_description": {
+          "knx_yaml": "DP → address and type. type: 0 switch · 1 enum · 2 number. Address form 12/1/0.",
+          "delete_device": "Tick to go to a confirmation step.",
+          "state_dp": "KNX: must be a key of the map; Zigbee: defaults to dp.",
+          "temp_dp": "Optional; must be a key of the KNX map."
+        }
+      },
+      "device_transport_confirm": {
+        "title": "Confirm transport switch",
+        "description": "Switching transport clears the other side's mapping fields. Switch {name} to {transport}?",
+        "data": {
+          "confirm_switch": "Confirm transport switch"
+        }
+      },
+      "device_delete_confirm": {
+        "title": "Confirm device deletion",
+        "description": "Delete {name} ({aid})? Its entity disappears after reload; this cannot be undone."
+      },
+      "yaml": {
+        "title": "Import / export config.yaml",
+        "description": "Paste a full config.yaml. Import replaces the whole device list and adopts gateway.poll_interval / tuya.poll_interval.\n\nCurrent configuration (no credentials):\n{export_yaml}",
+        "data": {
+          "config_yaml": "Paste config.yaml"
+        }
+      },
+      "yaml_confirm": {
+        "title": "Confirm replace",
+        "description": "{summary}\n\nReplace the current device list and poll intervals?"
+      },
+      "close": {
+        "title": "Done / cancel",
+        "description": "Close the dialog without further changes."
+      }
+    },
+    "error": {
+      "invalid_interval": "Poll interval must be an integer between 2 and 3600.",
+      "invalid_aid": "aid may contain letters, digits, - and _ (max 48).",
+      "duplicate_aid": "aid already exists: {detail}.",
+      "missing_name": "Enter a device name.",
+      "name_too_long": "Device name too long (max 64 characters).",
+      "invalid_type": "Invalid device type.",
+      "knx_map_required": "Add at least one KNX mapping, e.g. 1: {{addr: \"12/1/0\", type: 0}}",
+      "invalid_dp": "DP must be a numeric string.",
+      "duplicate_dp": "DP {detail} is duplicated.",
+      "invalid_knx_addr": "KNX address must look like 12/1/0.",
+      "invalid_knx_type": "type must be 0 (switch), 1 (enum) or 2 (number).",
+      "state_dp_not_in_knx": "state_dp must be a key of the KNX map.",
+      "temp_dp_not_in_knx": "temp_dp must be a key of the KNX map.",
+      "temp_range": "Temperature range must satisfy 0 ≤ min < max ≤ 50.",
+      "state_dp_invalid": "state_dp must be a numeric string.",
+      "temp_dp_invalid": "temp_dp must be a numeric string.",
+      "missing_cid": "Enter the Zigbee cid.",
+      "missing_module": "Enter the KNX module ID.",
+      "device_must_be_object": "Device must be an object.",
+      "device_not_found": "Device not found; choose again.",
+      "invalid_yaml": "config.yaml is not valid YAML: {detail}",
+      "invalid_import": "The text has no devices list. Paste a complete config.yaml.",
+      "invalid_devices": "Device validation failed: {detail}",
+      "unknown": "Unknown error, check the Home Assistant log."
+    }
+  }
+}
