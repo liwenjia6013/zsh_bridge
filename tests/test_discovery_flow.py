@@ -1,4 +1,4 @@
-"""Options → 扫描网关 Zigbee 设备 + 批量添加 light (docs/ha-discovery.md)."""
+"""Options → 扫描网关 Zigbee 设备 + 批量添加 light (docs/design-discovery.md)."""
 from __future__ import annotations
 
 import asyncio
@@ -17,7 +17,7 @@ from custom_components.zsh_bridge import validators as v
 from custom_components.zsh_bridge.const import DOMAIN
 
 ROOT = Path(__file__).resolve().parents[1]
-RAW = yaml.safe_load((ROOT / "config" / "config.example.yaml").read_text())
+RAW = yaml.safe_load((ROOT / "docs" / "config.example.yaml").read_text())
 BASE_DEVICES, _W, _P = v.validate_devices(RAW["devices"])
 
 SFDD_CID = "a4c1389f8a38d578"
@@ -55,7 +55,7 @@ REAL_DPS = {**RELAY_DPS, **AC_DPS, SFDD_CID: {"24": False, "25": True}}
 
 @pytest.fixture
 def fakes(monkeypatch):
-    from tests_ha.fakes import FakeGateway, FakeTuya
+    from tests.fakes import FakeGateway, FakeTuya
 
     FakeGateway.instances.clear()
     FakeTuya.instances.clear()

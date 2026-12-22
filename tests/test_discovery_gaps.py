@@ -20,7 +20,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.zsh_bridge import discovery
 from custom_components.zsh_bridge import validators as v
 from custom_components.zsh_bridge.const import DOMAIN
-from tests_ha.test_discovery_flow import (
+from tests.test_discovery_flow import (
     AC_DPS,
     BASE_DEVICES,
     DATA,
@@ -42,7 +42,7 @@ COMP = ROOT / "custom_components" / "zsh_bridge"
 
 @pytest.fixture
 def fakes(monkeypatch):
-    from tests_ha.fakes import FakeGateway, FakeTuya
+    from tests.fakes import FakeGateway, FakeTuya
 
     FakeGateway.instances.clear()
     FakeTuya.instances.clear()
@@ -83,7 +83,7 @@ def test_discovery_contract_static():
     assert "normalize_device" in (COMP / "config_flow.py").read_text()
     manifest = json.loads((COMP / "manifest.json").read_text())
     assert manifest["requirements"] == ["tinytuya==1.22.0"]
-    doc = (ROOT / "docs" / "ha-discovery.md").read_text()
+    doc = (ROOT / "docs" / "design-discovery.md").read_text()
     assert len(re.findall(r"^- \[ \] \*\*S-", doc, re.M)) == 59
     # 新翻译/代码无自定义 CSS / 设计令牌
     for p in (COMP / "discovery.py", COMP / "translations" / "zh-Hans.json",
@@ -183,7 +183,7 @@ async def test_scan_menu_navigation_rescan_and_init(hass, fakes):
     assert r["description_placeholders"]["addable"] == "1"
 
     # scan_empty → init / scan
-    from tests_ha.fakes import FakeTuya
+    from tests.fakes import FakeTuya
 
     FakeTuya.default_dps_by_cid = {}
     entry2 = _make_entry("disc_nav_empty", [d for d in BASE_DEVICES if "knx" in d])
@@ -233,7 +233,7 @@ async def test_scan_select_options_sorted_and_select_all_default(hass, fakes):
 
 
 async def test_real_data_scan_outcome_details(hass, fakes):
-    from tests_ha.fakes import FakeTuya
+    from tests.fakes import FakeTuya
 
     FakeTuya.default_dps_by_cid = REAL_DPS
     tuya = FakeTuya("gwdev", "192.168.1.2", "key")
@@ -267,7 +267,7 @@ async def test_real_data_scan_outcome_details(hass, fakes):
 
 
 async def test_channel_detection_by_keys_only_and_sorted(hass, fakes):
-    from tests_ha.fakes import FakeTuya
+    from tests.fakes import FakeTuya
 
     FakeTuya.default_dps_by_cid = {}
     tuya = FakeTuya("gwdev", "192.168.1.2", "key")
@@ -305,7 +305,7 @@ def test_is_added_uses_dp_or_state_dp_any_type():
 
 
 async def test_deadline_budget_blocks_missing_cid_retry(hass, fakes, monkeypatch):
-    from tests_ha.fakes import FakeTuya
+    from tests.fakes import FakeTuya
 
     FakeTuya.default_dps_by_cid = {}
     tuya = FakeTuya("gwdev", "192.168.1.2", "key")

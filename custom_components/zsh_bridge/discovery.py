@@ -1,6 +1,6 @@
 """Read-only gateway Zigbee sub-device scan helpers.
 
-Spec: docs/ha-discovery.md.  This module knows nothing about flows: it reads
+Spec: docs/design-discovery.md.  This module knows nothing about flows: it reads
 ``subdev_query`` (with retry) and per-cid ``status`` dps via the existing
 ``TuyaLocal`` instance, then turns dps keys 24/25/26/27 into relay channels.
 

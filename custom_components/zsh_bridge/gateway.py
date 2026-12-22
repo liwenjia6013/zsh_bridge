@@ -1,6 +1,6 @@
 """智好生活中枢网关 HTTP API 客户端（PHPSESSID 会话 + controlKnx/queryKnx）。
 
-从旧 ``zsh_bridge/gateway.py`` 拷来，按 HA 集成需要补了可判别的异常：
+从旧 standalone gateway 客户端移植，按 HA 集成需要补了可判别的异常：
 ``GatewayAuthError``（登录被拒 → ConfigEntryAuthFailed / reauth）与
 ``GatewayConnectionError``（超时、连接被拒等 → UpdateFailed / ConfigEntryNotReady）。
 

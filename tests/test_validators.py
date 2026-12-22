@@ -9,8 +9,8 @@ import yaml
 from custom_components.zsh_bridge import validators as v
 
 ROOT = Path(__file__).resolve().parents[1]
-RAW = yaml.safe_load((ROOT / "config" / "config.example.yaml").read_text())
-CONFIG_TEXT = (ROOT / "config" / "config.example.yaml").read_text()
+RAW = yaml.safe_load((ROOT / "docs" / "config.example.yaml").read_text())
+CONFIG_TEXT = (ROOT / "docs" / "config.example.yaml").read_text()
 
 
 def test_example_config_normalises_to_8_devices():

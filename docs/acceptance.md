@@ -1,348 +1,339 @@
-# zsh_bridge Web 控制台改版 + 网关设备扫描 · 最终验收报告
+# zsh_bridge → Home Assistant 自定义集成（HACS）· 最终验收报告
+
+> 仓库整理注（2026-12-22）：本文是仓库整理前的阶段验收历史记录；其中提及的旧 standalone 包、旧测试与 legacy README 已在整理中删除，当前结构见 README。
 
 - 验收人：桥验（阶段 4 · 验收）
-- 日期：2026-12-19
-- 基线：`git 845a3c2`（未 commit / 未 push，所有改动留在工作区）
-- 验收依据：用户需求 + `docs/design.md` §7 的 116 条可判定验收清单
-- **结论：通过。P0 = 0，P1 = 0。** 遗留 P2/P3 与未验证项见 §6 / §7（不阻断本轮）。
+- 日期：2026-12-22
+- 基线：`git f58343c`（未 commit / 未 push；工作区改动：README.md + 新增 custom_components/、hacs.json、docs/design.md、docs/test-report.md、tests/）
+- 契约：用户需求 + `docs/design.md` §12 的 118 条验收清单（A10 · B20 · C8 · D22 · E22 · F14 · H14 · R8）
+- **结论：通过。P0 = 0，P1 = 0。** 118 条中 115 条有满足证据、3 条未验证（A-02、A-08、F-02）；遗留 P2/P3 不阻断本轮。
 
-两种已裁决口径按群内记录执行：G-01 以 §3.1 的 19 个 `--c-*` 为准（「20 个」是笔误，文档已勘误）；
-S-17 按服务端内存快照语义（刷新浏览器/重入 #/scan 仍读同一份快照）。
-
-## 0. 覆盖统计（116 条）
+## 0. 覆盖统计（118 条）
 
 | 证据级别 | 条数 | 说明 |
 |---|---:|---|
-| 自动化断言（`tests/` 153 项内） | 33 | test_page_static / test_http_api / test_frontend_wk / test_config_store / test_scanner 等直接断言 |
-| 桥验本次 WKWebView / HTTP 抽查 | 29 | 桥验临时脚本（未入库）：桥接改删、主题对话框、partial 态、设温校验、宽度等 |
-| 代码 / 静态审 | 54 | 逐条对码与静态检查；未单独实机触发（已在 §7 如实标注） |
-| **不通过 / 未实现** | **0** | — |
-| **合计** | **116** | G15 + O20 + S20 + B21 + M15 + P13 + R12 |
+| 自动化断言（84 项 pytest / hass fixture） | 83 | 真实 HA 2026.8.3 内核 + 只 mock Gateway / TuyaLocal 边界 |
+| 静态 / 代码审 / 文档审 | 32 | 对码、对文档、静态合同测试 |
+| 未验证 | 3 | 真实 HACS 安装（A-02）、依赖安装失败（A-08）、60s 真实计时（F-02） |
+| **不通过** | **0** | — |
+| **合计** | **118** | |
 
-关键 21 条（G-01、G-05、G-06、G-11、G-13、G-14、O-08、O-11、O-18、O-19、S-01、S-03、S-07、S-11、S-13、
-B-09、B-10、B-11、B-13、M-07、P-04）全部满足；其中 15 条有自动化/抽查实测，6 条为代码与静态审（见 §5 表）。
+> 桥测报告记 85 自动 / 30 静态 / 3 未验证；桥验复核把偏「实机安装」的 A-03、A-04 从自动化降为静态证据（hass loader 可发现 + 静态合同，但无真实重启安装），
+> 故本表为 83 / 32 / 3。不影响任何一条的满足结论。
 
-## 1. 复核命令与结果
+关键 20 条（A-06、B-04、B-09、B-12、B-17、B-18、C-06、D-04、D-08、D-13、D-17、E-01、E-06、E-11、E-13、E-18、F-02、F-05、F-11、H-04）：
+自动 16 条、静态 3 条、未验证 1 条（F-02，仅计时未实测；轮转逻辑已自动验证）。
+
+## 1. 复核命令与实测输出
 
 ```text
-$ .venv/bin/python -m unittest discover -s tests -v
-...
-Ran 153 tests in 63.064s
+$ /tmp/ha_test_venv/bin/python -m pytest -q tests
+........................................................................ [ 85%]
+............                                                             [100%]
+84 passed in 2.62s
+EXIT=0
 
+$ .venv/bin/python -m unittest discover -s tests
+Ran 153 tests in 61.575s
 OK
 EXIT=0
-```
 
-分模块数：config_store 57 · scanner 26 · parsers 23 · http_api 24 · page_static 13 · delivery_guards 5 · frontend_wk 5 = **153**。
-
-```text
 $ grep -c '^- \[ \] \*\*[A-Z]' docs/design.md
-116
-$ git diff --check
-（无输出）
+118
+
+$ grep -rniE 'bemfa|paho|小爱|米家|巴法云|zhsh' custom_components/zsh_bridge hacs.json | wc -l
+0
+
 $ git status --short
- M .gitignore
  M README.md
- M docker-compose.yml
- M zsh_bridge/__main__.py
- M zsh_bridge/gateway.py
- M zsh_bridge/tuya_local.py
- M zsh_bridge/webui.py
-?? docs/ tests/ zsh_bridge/config_store.py zsh_bridge/scanner.py
-$ git log --oneline -1
-845a3c2 zsh-bridge: 纯 NAS 本地桥 (KNX + Tuya LAN v3.5 + HA MQTT + 巴法云 + Web 控制台)
+?? custom_components/
+?? docs/design.md
+?? docs/test-report.md
+?? hacs.json
+?? tests/
+$ git status --short config        # 空：config.yaml / secrets.env 未被改
+$ git diff --check                 # 无输出
 ```
 
-桥验额外做的检查（一次性脚本，未写入仓库）：
+桥验另外做的检查（一次性脚本/直接读取，不入库）：
+- manifest/hacs.json JSON 合法；manifest.requirements == `["tinytuya==1.22.0"]`；hacs.json `name=zsh_bridge`、`homeassistant=2026.8.3`。
+- 逐条对照 118 条进行归类（本报告 §4 表；脚本断言 118 个 ID 与 design 完全一致、无缺无重）。
+- 抽查 tests 的断言（setup 8 实体/9 device、flow 错误/取消、reauth、options、reload、executor/lock、cover stop、fan.turn_on）确为真 HA 内核行为断言。
+- 直接调用 `validators.parse_import_yaml` 验证导入边界（发现 P2-1，见 §5）。
+- 扫描字符串：validators.MESSAGES 与 zh-Hans 错误文案逐条比对（除 `{...}` 转义外一致）；翻译 key 对齐。
 
-1. **PAGE 令牌复扫**：`:root` 外裸 hex = 0；`:hover` 在 hover media 外 = 0；`transition: all` = 0。
-2. **对比度复算**：12 组 sRGB 对比度与 §3.1 数值完全一致（14.75 / 6.72 / 4.65 / 7.97 / 8.89 / 10.23 / 6.18 / 6.60 / 7.88 / 8.76 / 5.85 / 8.83）。
-3. **启动 smoke（临时 CONFIG_DIR、假地址、无 secrets）**：`python -m zsh_bridge` 启动，日志「zsh-bridge 启动完成」；`GET /` 200、`GET /api/status` 200 JSON。
-4. **WKWebView 抽查**（1440×1000；复用 tests/wk_runner）：桥接改名→提示→确认→保存→文件落盘/`.bak`；
-   传输切换取消/确认；撤销；主题对话框非法 topic/后缀警告/新增/保存；partial 扫描状态；设温 99/空/27 的禁用与文案；
-   筛选计数；宽度 1208 − 2×32 = 1144、sidebar 232；CSSOM hover 复核。
-5. 读 diff：gateway / tuya_local 解析重构、scanner 并发与超时、config_store 原子写、webui XSS / 3s 刷新 / 保存反馈已逐段审阅。
+## 2. 用户需求逐项核对
 
-## 2. 必查三项
-
-### 2.1 同类交互一致性 —— 通过
-- 三个配置页的保存流程共享 `confirmModal`、`postConfig`、`bannerHTML`、`apiJson`：首次确认文案同一常量 `SAVE_CONFIRM_BODY`，
-  保存中 `保存中…` + disabled，成功 toast + 持久横幅 + 新 rev，409 冲突禁用保存并要求重新载入，400 summary、500 readonly、
-  IO 失败 [重试] 的文案与结构一致（webui.py:741-767、1879-1899、2461-2476、2870-2888）。
-- 表单状态同样用 baseline/dirty/saving/conflict/writable；`撤销` 都回 baseline；无改动时保存都 disabled。
-- 差异符合设计：桥接「保存更改」/ 主题「保存更改」/ 参数「保存参数」；参数页用 sticky 底部条 n 项计数，符合 §4.5。
-- 小残留：三段 `*NoticeHTML` 与保存结果分支仍是同构拷贝（见 P3-1），**行为一致**，不影响验收。
-
-### 2.2 重复实现收敛 —— 通过（有 P3 建议）
-- 新功能复用既有 `esc()` / `apiJson` / banner / dialog / 图标集；`config_store` 只在服务端一份校验（前端仅做即时提示，不造第二套后端规则）。
-- `parse_load_modules_data` / `_parse_online_tokens` 各只有一份；`gateway.load_modules_detailed` 与 Tuya `online_nodes_detailed` 输出统一。
-- 可收敛：三套 `*NoticeHTML`、三套保存结果分支、两处 toast 成功文案重复（P3-1，不影响行为）。
-
-### 2.3 禁止硬编码设计令牌 —— 通过（G-01 严过）
-- `:root` 恰 19 个 `--c-*`，值与 §3.1 一致；root 以外 **0 裸 hex**（测试 + 桥验复扫）。图标全 `currentColor`。
-- 语义色全部 `var(--c-*)`；字号/间距/圆角等 token 也在用。
-- 3 处 `rgba()` 小残留（dialog/toast 阴影 + backdrop，webui.py:262/263/270）：backdrop 的 `rgba(7,12,22,.64)` 是设计原值，
-  两处 shadow 值设计未定义 token → 记 P3-2；不违反 G-01 的明文口径。
-
-## 3. 重点代码审阅（正确性 / 回归风险 / 边界）
-
-### 3.1 gateway.py / tuya_local.py 解析重构 —— 通过（不破坏旧控制/轮询）
-- `Gateway.load_modules()` 现在返回规范化的 `[{module,name,online}]`；旧调用点全项目 0 个（原实现无调用），无回归。
-  `post_api` / `login` / `control_knx` / `query_knx` 未改签名与行为。
-- `TuyaLocal.status/status_many/set_dp` 逻辑保持不变，只是包上 `_io_lock`；`status_many(cids)` 仍返回 `cid→dps` 的 dict。
-  `scan_status(cids, deadline)` 新接口：逐 cid 读，deadline 后剩余标「扫描超时」，异常不向外抛（返回 errors）。
-- 解析失败与空结果已区分：`parse_load_modules_data` 对空 `[]` → ok/空，对未知对象/坏 JSON → 明确 error；
-  `_parse_online_tokens` 对 `online: []` → ok 空，对缺失/格式 → error。别名键覆盖 list/wrapper/children/mapping/JSON 串。
-- 微观察：`Gateway.session` 仍是共享 `requests.Session`，扫描线程与 core 轮询/HTTP 控制并发无锁（P2-2）。
-
-### 3.2 scanner 并发 / 超时 —— 通过（含 P2 风险）
-- 状态机 idle→running→done|partial|error；`start()` 持锁判断，running 期间重复 POST 不重开线程（测试覆盖）；
-  `snapshot()` deepcopy，不触 I/O。`_state` 只在 `_lock` 下换整个对象，读 paths 无部分写。
-- 只读：不动 `core.state` / 不改 config / 不动 last_*poll（测试 `test_scan_does_not_touch_core_state_or_poll_timestamps`）。
-- 超时：`SCAN_BUDGET_S=50`；对每 cid 读之前检查 `time.monotonic()`；`inspect.signature` 检查 deadline 关键字，
-  老实现回退 `status_many` / 逐 cid `status` 超时循环（有测试）。`online_nodes_detailed` 与 `_make` 均设 4s socket timeout。
-- 并发风险：`TuyaLocal._io_lock` 把「扫描」「轮询」「/api/cmd」串行化——扫描（最多 ~50s）会阻塞主循环 `poll_tuya`
-  与 tuya 控制，前端 12s 超时先报失败（P2-3，未实测真实时长）。`Gateway` 未加锁（P2-2）。
-- 错误语义：knx 失败且 zigbee 成功 → partial；两边都失败 → error；dps 逐项失败 → partial 且保留该行。
-
-### 3.3 config_store 原子写 / 备份 / rev / readonly —— 通过
-- `rev` = 原文件字节 sha256；`save` 在 `with self.lock` 内读→校验→写，过期 rev → 409（并发同 rev 一胜一冲突，有测试）。
-- 校验：10 个参数白名单（越界/非法拒绝）、devices/topics 字段与跨表（topics.device 必须存在；改 aid 被主题引用 → 阻断并给 old aid 提示）、
-  字符串规范、数值归一、warning（cid 重复、后缀 mismatch、HA 前缀/web.port 变更）。
-- 写：同目录 mkstemp → fsync → chmod(old mode) → 写 .bak → 原子 `os.replace(tmp, config.yaml)` → dir fsync；
-  失败保留旧文件并清理临时文件（有 io_error 测试）。写前 `_writable()`（文件+目录），只读 → 500 `readonly` + 指路文案。
-- 安全：GET 只回 params/devices/topics/rev/writable/shadowed；不读不写 secrets.env；`shadowed` 只含 GW_HOST/MQTT_HOST/MQTT_PORT；
-  API 不接受客户端路径。测试断言响应无凭据、保存不动 secrets.env、不修改 runtime cfg。
-- 改名 warning 已按身份指纹唯一配对（removed/added 指纹集合唯一才报），删除/重排/无关新增不再误报；153 项含 8 条回归。
-- 小点：`_shadowed` 首次 GET 后缓存（测试明确覆盖、可接受）；未知设备字段在保存时会被规范化丢弃（设计未列，非阻塞）。
-
-### 3.4 webui：XSS / 3s 刷新 / 保存反馈 —— 通过
-- XSS：`esc()` 转义 &<>"'；所有接口字符串进 innerHTML 前均 esc（topic/name/aid/cid/error/dps/模式 chips 等）；
-  `bannerHTML` 的 body 由调用方用 esc 或可信常量；`textContent` 用于 pill/状态/日志等。无 `innerHTML` 整页重绘覆盖焦点。
-- 3s `/api/status` 只 `paintOverview` 的细粒度同步：devSig 未变→`syncDeviceCards`（不重建节点）；输入聚焦或有 tempEdits 时不覆盖；
-  筛选项在 state；日志贴底才滚、否则保留 scrollTop；bemfa 的 3s 只写 `[data-bm-last]`，不碰 dialog 输入。
-- 保存反馈：三页同构（见 §2.1）；按钮防重入（saving / scanStarting / busy）；保存成功不重启。
-- 旧接口兼容：`/api/status` 顶层与 links/devices/topics 字段不变；`/api/cmd` 仍回 `{ok,aid,dp,value}` 且 bool→字符串（http_api 24 测试覆盖）。
-- `X-` 注意：status 请求有 seq 守卫（statusToken，避免乱序回填）；scan GET 轮询没有（P3-5）。
-
-### 3.5 约束复核
-- 无新增 Python 依赖（requirements.txt 未改，test_no_new_python_dependencies），PAGE 无外链/CDN/@import/字体，无构建步骤（单页内嵌）。
-- `config/config.yaml`、`config/secrets.env` 未入库/未改；.gitignore 新增 `config/config.yaml.bak`、`config/.config.yaml.*`；
-  git status 无这两个文件；PAGE 无密码框、无 `_secrets` 引用；/api/config 不透传 runtime cfg。
-- docker-compose 的 ./config:/config 改为可写（设计批准）；`__main__` 以 config_dir 注入 WebUI，有 GW_LOCAL_KEY 即建 TuyaLocal（空设备也能扫）。
-- 未 push、未 commit（HEAD 仍 845a3c2）；改动都在工作区。
-
-## 4. 桥验补充抽查（WKWebView，非 153 项内）
-
-- **桥接**：加载 8 台（摘要「8 台 · 5 空调 · 1 地暖 · 1 新风 · 1 灯」，4 段编辑区，KNX 4 行）；清空名称保存 → 「保存失败：请修正 1 个字段。」+ 字段下「请填写设备名称。」（不发 POST、不弹确认）；
-  撤销 → 选 ac2 → 改名 ac2x → aid 提示显示 → 保存确认（title `保存并重写 config.yaml？`，正文含两段确认语）→ 成功横幅 + toast + 文件 ac2 变 ac2x + bak 存在；
-  传输切换：取消保留 knx，确认后 cid 编辑器 + knx 行清零；`已从扫描带入` 已由 WK 测试覆盖。
-- **巴法云**：列头 6 列、脚注、last pill（on / —）；添加主题对话框 4 字段 + 6 kind；`bad topic` 报 exact 文案；`NEW002`+ac 出「后缀 002 表示灯…」警告、改 light 后隐藏；
-  save → 3 行 → 保存确认 → 成功 → config.yaml 中出现 NEW002。
-- **扫描 partial**：`gw.error="loadModules 请求失败"` → 横幅「部分结果：KNX 读取失败 — …。Zigbee 的结果仍然可用。」+ 2 行 + 计数 全部 2/未桥接 1/已桥接 1 + 搜索无匹配提示 + 重新扫描全部。
-- **现状**：筛选 `全部 8 / 空调 5 / 地暖 · 新风 2 / 灯 · 窗帘 1`，点空调可见 5；设温 99 → 「温度需在 16–32°C 之间」+禁用，空 → 「请输入温度」，27 → 可点；ac1 pill 已开启、读数 26°C、chips 制冷/中风。
-- **宽度**：1440 下 `.page` 1208 / padding 32 / 内容 1144 / sidebar 232；hover 规则全在 media 内；dialog 有 role=dialog aria-modal=true。
-- 未完成：合成 KeyboardEvent Escape 不触发原生 dialog 关闭（WK 非受信事件），Esc/键盘焦点返回仍按原生规范+代码审（见 §7）。
-
-## 5. 116 条逐条结果
-
-> 结论列「满足（自动）」= 153 项内有断言；「满足（桥验抽查）」= 桥验本轮 WK/HTTP 手测；「满足（代码/静态审）」= 对码与静态证据。
-> 116 条全部满足；无「不通过」。
-
-### A. 全局与令牌（15）
-
-| 编号 | 结论 | 证据（测试 / 抽查 / 代码） |
+| 用户要求 | 结果 | 证据 |
 |---|---|---|
-| **G-01** | 满足（A） | `test_page_static`：`:root` 恰 19 个 `--c-*`、值与 §3.1 一致、root 外无裸 hex；桥验独立扫描 PAGE：root 外 hex 0 命中。 |
-| **G-02** | 满足（A） | `test_no_external_resource`、`test_no_new_python_dependencies`（requirements.txt 无 diff）；桥验临时 CONFIG_DIR 跑 `python -m zsh_bridge`：`/` 200、`/api/status` 有 JSON、日志「zsh-bridge 启动完成」。 |
-| **G-03** | 满足（A） | WK `navLabels`=现状/扫描设备/桥接设置/巴法云主题/参数设置；`buildNav` 5 项固定顺序；当前项 `.active`=accentWeak 底 + accent 字（CSS）。 |
-| **G-04** | 满足（A） | WK 1440：sidebar 232；桥验实测 `.page` 宽 1208 − 32×2 = 内容 1144；五宽度测试 overflow ≤ 0。 |
-| **G-05** | 满足（A） | WK 390：sidebar display none、tabbar display flex/position fixed/高 60、短标签；360/390 五视图 overflow ≤ 0；CSS page padding 16（`--page-pad-sm`）。 |
-| **G-06** | 满足（B） | WK 390 settings：输入 16px/44、保存按钮 44、可见按钮没有 <44 的；`@media ≤719` 对 .btn/.chip/.seg-btn/.scan-action 等统一 min-height 44；桌面 .btn 36、.icon-btn 30（chip 按设计 §2.3 为 28）。 |
-| **G-07** | 满足（C） | `:disabled` 走 `--c-disabled` 颜色，不依赖 opacity；保存/扫描/控制分支都有 JS 守卫；WK 断言 saveDisabled 与 running disabled。 |
-| **G-08** | 满足（C） | 全局 `:focus-visible{outline:2px solid var(--c-accent);outline-offset:2px}`；键盘实机未测（见 §7）。 |
-| **G-09** | 满足（C） | `:hover` 全部在 `@media (hover:hover) and (pointer:fine)` 内；桥验 CSSOM 复核，media 外的 :hover 规则 0 条。 |
-| **G-10** | 满足（C） | grep `transition: all` = 0；transition 只列 transform/opacity/color/background-color/border-color；`.btn:active` transform:scale(.97)，150ms + --ease-out。 |
-| **G-11** | 满足（C） | 链路卡、状态胶囊、扫描在线列、桥接胶囊、筛选等状态均 6px `.dot` + 文字，不只靠颜色。 |
-| **G-12** | 满足（C） | `#toasts` 有 aria-live=polite，`toast()` 3000ms 移除；错误另有 role=alert 常驻 banner 或卡片内联 `.dev-error`，不只靠 toast。 |
-| **G-13** | 满足（A） | `test_no_alert_or_confirm_calls`：PAGE 内 alert(/confirm( 0 命中。 |
-| **G-14** | 满足（A） | WK：聚焦设温输入改成 28，3.6s 后仍 28、同一节点、焦点仍在；筛选在 state.ov.filter 保留；日志只贴底才滚；bemfa 3s 刷新不碰 #dlg 内表单。 |
-| **G-15** | 满足（C） | 所有 fetch 走 apiJson 且调用处 try/catch；失败出 `statusErr`/`scanErr`/页面 error 横幅 + [重试]，并保留 state.status / state.scan 旧数据。 |
+| HACS 可装的自定义集成（不是 Add-on） | 满足 | hacs.json + `custom_components/zsh_bridge/` + manifest（config_flow、version 1.0.0、hub、local_polling）；`async_get_integration` 可发现 |
+| HA 2026.8.3（Docker，无 Add-on） | 满足（fixture 级） | `/tmp/ha_test_venv` 为 Python 3.14.2 + homeassistant 2026.8.3 + phacc 0.13.357；84 项真 HA 测试通过；Docker 实跑未验证 |
+| 8 台设备实体出现（空调/地暖/新风/灯/窗帘） | 满足 | 当前 8 台 → climate×6（5 ac + dinuan）+ fan×1（xinfeng）+ light×1（light1）；curtain→cover 已测；无重复实体 |
+| 沿用 KNX HTTP 网关 | 满足 | Gateway.login_checked/control_knx/query_knx；KnxCoordinator 8s 轮转 module；测试断言 controlKnx 地址 |
+| 沿用 Tuya 6668 本地协议 | 满足 | tuya_local 拷贝旧实现；TuyaCoordinator 20s status_many + set_dp；`_io_lock` 保留；无云 |
+| 不要巴法云 / 小爱 / 米家 / UID / 主题 / paho | **满足** | 集成代码/翻译/hacs 中 bemfa/paho/小爱/米家/巴法云/zhsh 命中 0；无 mqtt 客户端/无 Thread；manifest 无 MQTT 依赖；`mqtt` 只出现在「导入时忽略 mqtt、web」译文 |
+| 旧独立 Web 不再作为主路径 | 满足 | README 主路径已切到 HA；集成无 8080/旧 API；旧 zsh_bridge 包不被 import（已在仓库整理中删除） |
+| 不新增不必要依赖 / 构建 | 满足 | requirements 仅 tinytuya==1.22.0；无 npm/bundle；无 custom CSS |
+| 未 push / 未 commit | 满足 | HEAD 仍 f58343c；工作区未 commit |
 
-### B. 现状查看（20）
+## 3. 重点审阅
 
-| 编号 | 结论 | 证据（测试 / 抽查 / 代码） |
+### 3.1 Config Flow（config_flow.py 133-430）
+- 首屏 `async_show_menu(user → manual/import_yaml)`；gateway 3 字段（username 默认 admin、password 密码框）、title 1/2、tuya 2/2、confirm。
+- **invalid_host**：`v.check_host` 先于 login；带 scheme/port/path/空/超长即 `errors.host=invalid_host`，无网络请求。
+  **cannot_connect / invalid_auth / unknown**：`_async_check_login` 在 executor 调 Gateway.login_checked，按 GatewayAuthError / GatewayConnectionError 分类（gateway.py 172-210）。
+- **host 归一**：`check_host` 后 `host.lower()` 用于 login / `async_set_unique_id` / `_abort_if_unique_id_configured` / data（config_flow.py 216-239）。
+  `test_host_uniqueness_is_case_insensitive` 证明 MyHost.local 与 myhost.local 去重。
+- 导入：`import_yaml` → `import_summary`（摘要 + warnings）→ gateway（预填 host）→ tuya → confirm。`parse_import_yaml` 与 Options 共用。
+  失败保留输入（add_suggested_values_to_schema）；`read_import_file` 读 /config/zsh_bridge_import.yaml。
+- **不连 6668**：flow 期间不创建 TuyaLocal（只有 setup 才建）；confirm 后才 `async_create_entry(title=含 host, data, options)`。
+- **reauth**：只问密码（用户名只读 placeholder）；成功 `async_update_reload_and_abort(data=new)`，旧 options 保留。
+  **reconfigure**：host 不列为字段（只读占位），username/gw_dev 预填，password/local_key 留空=保持；login 验证后才写 data；失败不覆盖。
+- 安全：`_LOGGER` 不打印密码/localKey；`errors` 不回显输入值；测试 `test_passwords_not_in_flow_errors_or_logs`。
+
+### 3.2 Options（config_flow.py 441-876）
+- `OptionsFlowWithReload`，无 `__init__` 存 entry，直接用 `self.config_entry`；全流程无 add_update_listener（grep 0）→ 只有一次 reload。
+- 菜单 init → params / devices / yaml / close。params 只有 2 个间隔（2–3600 校验）；devices 选择器 8 台 + 新增；
+  device_edit 共用 `normalize_device` 校验（无 aid 字段 = aid 不可改）；transport 切换先 confirm，确认后另一侧清空；
+  删除有确认步；`_prune_stale_entities` 在 setup 清掉旧平台实体（类型变化也处理）。
+- YAML：`parse_import_yaml` → `compare_summary` 预览 → confirm → 整体替换；导出仅 devices+2 参数。
+- 校验沿用 validators 的同一批 key；错误保留输入。
+- 小偏差见 P2-1（导入轮询区间错误文案）、P2-2（同 cid warning 只落日志）、P3-1（每次保存后结束 Options 流程，设计说可回菜单）。
+
+### 3.3 Coordinator（coordinator.py）
+- `KnxCoordinator._async_update_data`：一个 8s tick 只查 `_modules[_poll_index]` 并轮转；`query_knx` None → UpdateFailed；
+  GatewayConnectionError → UpdateFailed；GatewayAuthError → ConfigEntryAuthFailed。
+- `TuyaCoordinator._async_update_data`：20s 一次 `status_many(sorted cids)`；空 → UpdateFailed；逐 dp 按类型归一（type0→bool，1/2→int；curtain 字符串）。
+- 所有阻塞 I/O 走 `hass.async_add_executor_job`；`asyncio.Lock`（每 transport）包住 executor call；Tuya 内 `_io_lock` 仍保留；executor/lock 有测试（线程 id 与并发 max=1）。
+- 失败：单次 query None → 实体 unavailable → 下次成功恢复（测试）；auth 失败 → ConfigEntryAuthFailed / reauth；
+  写失败 → HomeAssistantError；不乐观写 state（写成功才 `_set_state` + async_update_listeners）。
+- 启动：`async_config_entry_first_refresh` → 失败 ConfigEntryNotReady；reload/unload：`async_shutdown` + `gateway.session.close`（executor）+ runtime_data=None。
+- 轮询压力：每个 module 每 8s 一次；Tuya 20s 一次；无 per-entity polling；命令后不新增 timer。
+
+### 3.4 实体（entity.py / climate.py / fan.py / light.py / cover.py）
+- 8 台：5 ac + dinuan → climate（HVAC 6 模式 / thermostat off+heat），xinfeng → fan（preset low/med/high），light1 → light（ONOFF），curtain → cover。
+- DeviceInfo：identifiers {entry_id}_{aid}、name、manufacturer 智好生活、model 类型标签、via_device hub、sw_version；hub = {entry_id}_gateway；registry 8+1。
+- unique_id = {entry_id}_{aid}，has_entity_name + name=None；name 变化不改 unique_id；entity_id 不硬编码。
+- 状态归一沿用旧 core 语义（truthy / 数值 dp 集合 / curtain 字符串）；缺 dp 保留上次，首次 unknown（不伪造 0/false）；current_temperature=None。
+- 服务：climate.set_temperature/ set_hvac_mode / set_fan_mode / turn_on/off；fan.turn_on(percentage,preset_mode,**kwargs) 修复后与 HA 调用签名一致；
+  light on/off；cover open/close/stop；错误文案与 ServiceValidationError 覆盖。
+- cover stop 用 `_last_is_closed` 保留最近状态（修复后测试 open→stop→close→stop→open）。
+
+### 3.5 必查三项
+- **同类交互一致性：通过。** Config Flow 与 Options 的导入路径共用 `parse_import_yaml` / `validate_devices` / 同一 error key；
+  device 校验共用 `normalize_device`；文案走 translations，zh/en 两份 key 对齐；两个入口（首次导入 / Options 导入）同一套规则。
+- **重复实现收敛：通过（有 P3 建议）。** validators 为唯一校验源；`gateway` / `tuya_local` 是旧代码按设计拷贝（允许）；
+  `validators.MESSAGES` 与 zh-Hans 译文同文本双份（给 detail 拼串用，当前一致，但靠人工同步 → P3-2）。
+- **无硬编码设计令牌：通过。** HA 原生表单/对话框；无 <style>、无 `--c-`、无 font-family、无 style=、无自定义 CSS（静态测试）。
+  所有标签/错误走 translations（zh-Hans / en / strings）。
+
+### 3.6 约束复核
+- 无 bemfa / paho / 小爱 / 米家 / 巴法云 / zhsh 字符串（新集成范围 0）；无 MQTT 客户端、无 paho 依赖、无后台 Thread。
+- manifest.requirements 只有 `tinytuya==1.22.0`，不列 requests/PyYAML；无 build/前端；hacs.json 合规。
+- 旧 `zsh_bridge/` 包不被引（已在仓库整理中删除）；旧 config/secrets 未改；README 顶部主路径已切到 HA（legacy 段随后删除）。
+- 未 commit / 未 push（HEAD f58343c）。
+
+## 4. 118 条逐条结果
+
+> 结论列：满足（自动）= 84 项 pytest 断言；满足（静态/代码审）= 静态测试/代码/文档证据；未验证 = 本轮环境无法验证。
+> 118 条全部有归类；不通过 0。
+
+### A. 安装与入口（10）
+
+| 编号 | 结论 | 证据 |
 |---|---|---|
-| **O-01** | 满足（C） | `overviewMarkup()` 标题「现状」+ 副标题逐字一致（28/36 600）；右上 `实时 · HH:MM:SS` + 30×30 `#ovRefresh`（aria-label=立即刷新）。 |
-| **O-02** | 满足（A） | WK linkNames = 中枢网关 → 本地 MQTT → 巴法云 → 涂鸦本地 Zigbee → KNX 轮询；每张 `ovLinkCard` 有 icon+name+dot+value+desc。 |
-| **O-03** | 满足（C） | `ovLinkCards`：enabled=false → 未启用（uid_mask 为空时说明 BEMFA_UID 为空）；enabled 且 ok=false → 未连接。注：uid 有值但无主题时显示「无订阅主题」（见 P3-3）。 |
-| **O-04** | 满足（B） | 桥验抽测：筛选文案 `全部 8 / 空调 5 / 地暖 · 新风 2 / 灯 · 窗帘 1`，点空调后可见 5 张；`ovFilterCounts/ovFilterMatch` 同口径。 |
-| **O-05** | 满足（C） | `ovDevSub()` 输出 `aid … · KNX · 模块 …` / `aid … · Zigbee · …`；`.dev-sub` 11 mono，`.dev-name` 16/22 600。 |
-| **O-06** | 满足（B） | 抽测 ac1：state[1]=true → 胶囊「已开启」+ ok 色；`ovMainState` 缺 state 时显示「—」，无 undefined。 |
-| **O-07** | 满足（B） | 抽测 ac1：read-value `26°C`、label 设定温度；无 temp_dp 走 `ovReadInfo` 主状态分支，不调用 `ovTempCtlHTML`。 |
-| **O-08** | 满足（C） | `ovSendCommand`：cmd 用 `String(d.state_dp)`，value 原样 'true'/'false'；设温 dp=String(d.temp_dp)，value=String(Number(raw))；JSON 仅 aid,dp,value 三键（webui.py:1249）。 |
-| **O-09** | 满足（C） | `state.ov.busy[aid]` 存在即 return（重复点击忽略）；`ovApplyBusy` 将该卡全部 button/input disabled，被点按钮文字「发送中…」。 |
-| **O-10** | 满足（C） | 三种 toast 文案齐全（开/关/设温 n°C）；成功后 `await fetchStatus()` 调一次 GET /api/status。 |
-| **O-11** | 满足（C） | 失败：`devErr='操作失败：'+(后端 msg 或 '网关未响应，请稍后重试')`；不乐观改 state；delete busy 恢复控件。 |
-| **O-12** | 满足（B） | 抽测：99 → `温度需在 16–32°C 之间` 且设温 disabled；空 → `请输入温度`；27 → enabled；± 以 ovTempNumbers clamp。 |
-| **O-13** | 满足（A） | WK `test_overview_poll_does_not_override_focused_input`：focus 输入 26→28，3.6s 轮询后仍 28。 |
-| **O-14** | 满足（C） | `ovSegBtns` 对 curtain 输出 open/stop/close 三键，`ovSendCommand` 原样发 val；示例配置无 curtain 设备，未实机触发。 |
-| **O-15** | 满足（C） | `overviewMarkup` 初始 3 张 `.skel-card` + aria-busy=true + 加载中…；失败显示 `无法连接控制台，正在重试…（上次成功 HH:MM:SS）` + [重试]，state.status 不清空。 |
-| **O-16** | 满足（C） | 空设备：`还没有设备`+`去扫描设备，或手动添加一台。`+[扫描设备][添加设备]（#/scan、#/bridges?add=1）。 |
-| **O-17** | 满足（C） | 日志标题行「运行日志」「最近 150 条 · 3 秒自动刷新」+ 全部/警告以上 chip + 复制；`ovLogs` warn 分支只留 WARN/ERROR。 |
-| **O-18** | 满足（C） | CSS 宽 56/38/62、mono 12/18；lv-info/warn/err；空显示「暂无日志」。 |
-| **O-19** | 满足（C） | `handleLogScroll` 阈值 20；state.ov.logStick 控制滚底/保留 scrollTop；`#logLatest` 显隐；log-copy 用 `ovLogs(logs).join('\n')`。 |
-| **O-20** | 满足（C） | @media ≤719：link-card 行式三列、dev-grid 1 列、seg/step/temp-input 44 高；390 五视图无横滚（WK）。 |
+| **A-01** | 满足（自动） | `test_manifest_and_hacs_json_shape` / `test_manifest_and_minimal_entry`：domain/name/version 1.0.0/documentation/issue_tracker/codeowners/config_flow/integration_type=hub/iot_class=local_polling 齐全；hacs.json name + homeassistant。`v1.0.0` tag 未打（推荐项，未 push）。 |
+| **A-02** | 未验证 | HACS 真实端到端安装 / 列表搜索：本机无真实 HA+HACS 实例，仅 hacs.json 结构 + 仓库路径符合。未验证。 |
+| **A-03** | 满足（静态/代码审） | `custom_components/zsh_bridge/` 结构 + `hass` fixture 的 `async_get_integration` 能发现并加载（test_smoke）；真实 HA 手动拷入路径/重启未实机。 |
+| **A-04** | 满足（静态/代码审） | contract 静态：无 8080 / webui / aiohttp / HTTPServer 残留，manifest 无 MQTT 依赖；一个 host 一个 entry（唯一性测试）。真实重启未实机。 |
+| **A-05** | 满足（静态/代码审） | PAGE 之外的旧接口不再存在：无 api/status、api/cmd、api/scan、api/config、无 webui、无 8080；集成不 import 顶层 zsh_bridge 包（静态测试）。 |
+| **A-06** | 满足（自动） | `test_manifest_and_hacs_json_shape`：requirements == ['tinytuya==1.22.0'] 精确 pin；不含 requests / PyYAML；无其它依赖、无构建。 |
+| **A-07** | 满足（自动） | `test_zh_translations_load_in_ha` + `test_translations_parity_and_no_missing_error_keys`：zh-Hans / en 可被 HA 读入；error key 覆盖、对齐，中文文案。 |
+| **A-08** | 未验证 | 依赖安装失败时 HA 日志/半加载状态：未真实模拟（需破坏 manifest 安装环境），未验证。 |
+| **A-09** | 满足（自动） | `test_host_uniqueness_is_case_insensitive`：同一 host（含大小写变体）重复添加 → abort already_configured；不创建第二 entry。 |
+| **A-10** | 满足（静态/代码审） | 流程只用 Config Flow 的 entry.data/options；`git status config` 无改动（config.yaml / secrets.env 未触）；旧配置只读导入。 |
 
-### C. 扫描设备（20）
+### B. Config Flow 首次配置（20）
 
-| 编号 | 结论 | 证据（测试 / 抽查 / 代码） |
+| 编号 | 结论 | 证据 |
 |---|---|---|
-| **S-01** | 满足（A） | WK：进 #/scan 前 POST /api/scan 计数为 0；idle 显示「尚未扫描」+ 说明 + [开始扫描]。 |
-| **S-02** | 满足（A） | WK：点击后 running 按钮 disabled、文案「扫描中…」；`scanStarting` 守卫 + state.scan.status 判断挡住重复；POST 只点击时发。 |
-| **S-03** | 满足（A） | WK 实测轮询间隔 600–1600ms（实现 1000ms setInterval）；计时 `mm:ss` 由 started_at 推；无百分比。 |
-| **S-04** | 满足（A） | WK 摘要 [5,3,2]（devices / bridged=true / 未桥接）；`scanDoneHTML` 按 devices 计数。 |
-| **S-05** | 满足（B） | partial 抽测显示 `Zigbee · 2 个 · 读取正常`、`KNX · 读取失败 · loadModules 请求失败`；done 状态 go 分支为 `在线状态未知`。 |
-| **S-06** | 满足（B） | 抽测表头 = 设备 / 在线 / 桥接 / DPS 读数 / 操作；CSS 行高 56、表头 36；≤720 转卡片 grid。 |
-| **S-07** | 满足（A） | WK onlineCounts {unknown:2, online:3, offline:0}，不出现「离线」文字；`scanOnlineHTML(null)` → 未知 warn 点。 |
-| **S-08** | 满足（B） | 抽测 `已桥接 · light1` / `未桥接`；`scanBridgeHTML` aids.join('、')。 |
-| **S-09** | 满足（B） | 抽测 `24=false · 25=true`；无读数「—」；d.error → `dps 读取失败` err 色且该行保留。 |
-| **S-10** | 满足（A） | WK 未桥接 2 行 / 全部 5 行；抽测 全部 2 / 未桥接 1 / 已桥接 1；默认 all；按 bridged 再 kind 再 id 排序；搜索大小写不敏感。 |
-| **S-11** | 满足（A） | WK：去桥接→ #/bridges?prefill=1…，横幅「已从扫描带入 Zigbee 设备 a4c138f2b9c0001」、cid 只读、aid/name/dp 空、候选 24=false/25=true、保存禁用、带入前 POST 0。 |
-| **S-12** | 满足（C） | `scanActionHref` → `#/bridges?select=<aid>`；`bridgeApplyQuery` findIndex(aid) 选中，不改数据。 |
-| **S-13** | 满足（B） | 抽测 partial：警告横幅带来源+error，成功源结果保留可筛，按钮「重新扫描全部」，有可展开 errors。 |
-| **S-14** | 满足（C） | `paintScan` error 分支：标题「扫描失败」+ `网关无响应，或返回内容无法识别。请检查参数设置里的 gateway.host。` + [重试]。 |
-| **S-15** | 满足（C） | `scanDoneHTML` 空数组：`没有发现已接入的设备` + 说明 + [重新扫描]。 |
-| **S-16** | 满足（A） | WK postScanBeforeClick=0；overview 代码未设任何 /api/scan 计时器（只在 initScan / running 轮询）。 |
-| **S-17** | 满足（C） | 扫描快照只在 ScanManager 内存（deepcopy snapshot）；initScan 每次只 GET /api/scan；测试 `test_new_manager_is_idle` 证明只有重启才回 idle。 |
-| **S-18** | 满足（C） | `scan-rescan` 按钮 → startScan()（同 POST 路径，scanStarting 守卫）→ running 视图；与 S-02 同代码。 |
-| **S-19** | 满足（C） | `scanFetchSnapshot` catch：`读取扫描结果失败，正在重试…` + [重试]（scan-reload）且不清 state.scan；2s 自动重试。 |
-| **S-20** | 满足（C） | ≤719：scan-table 转 grid 卡片（dev/bridge/online/dps/action），`.scan-action` min-height 44、全宽。 |
+| **B-01** | 满足（自动） | `test_manual_flow_errors_and_create`：user 菜单 options = manual / import_yaml。 |
+| **B-02** | 满足（自动） | gateway step schema：host / username（默认 admin）/ password（TextSelector PASSWORD）；title 文案 `1/2 · 网关连接`。 |
+| **B-03** | 满足（自动） | invalid_host：check_host 在 login 前拒绝，`_async_check_login` 不被调用（测试断言）。 |
+| **B-04** | 满足（自动） | `cannot_connect` 文案「无法连接网关。请确认 HA 能访问这个地址，且网关已上电。」；停在 gateway 步骤。 |
+| **B-05** | 满足（自动） | `invalid_auth` 文案「网关登录失败：用户名或密码不正确。」；停原步骤（测试）。 |
+| **B-06** | 满足（自动） | 正确凭据 → gateway.login_checked 通过 → 进入 tuya step；flow 内不建 TuyaLocal / 不连 6668（代码 + 测试）。 |
+| **B-07** | 满足（自动） | tuya step 3 字段；开启时缺 gw_dev / local_key 分别报 `gw_dev_required` / `local_key_required`。 |
+| **B-08** | 满足（自动） | `test_tuya_disabled_flow_creates_no_tuya_coordinator`：关闭开关跳过必填、不建 TuyaCoordinator、无 6668 请求。 |
+| **B-09** | 满足（静态/代码审） | flow 步骤序列 选择方式→gateway→tuya→confirm；无第三凭据/云 MQTT/UID 步骤（源码 + flow 测试的 step 序列）。 |
+| **B-10** | 满足（静态/代码审） | translations / flow / DOM 无云 MQTT 文案（banned 静态扫描 0）；确认前只差网关+Tuya 凭据。 |
+| **B-11** | 满足（静态/代码审） | 无 paho/mqtt import、无客户端、无 `Thread(`；requirements 无 MQTT（`test_no_background_thread_or_mqtt_client_created`）。 |
+| **B-12** | 满足（自动） | `test_import_flow_creates_8_devices`：粘贴 config.yaml → 摘要 8 台 + 8/20 秒 → gateway host 预填 → 创建 8 台。 |
+| **B-13** | 满足（自动） | `test_import_errors_keep_flow_alive`：invalid_yaml / invalid_import / invalid_devices，输入保留（suggested values）。 |
+| **B-14** | 满足（自动） | `test_import_from_file_path`：/config/zsh_bridge_import.yaml 勾选读取与粘贴等价。 |
+| **B-15** | 满足（自动） | 空设备 confirm placeholder「设备表为空：…」；0 设备可创建 entry（confirm 测试）。 |
+| **B-16** | 满足（自动） | confirm placeholders：网关 host、登录通过、zigbee 已启用（gw_dev 末 4 位）/未启用、设备数 KNX/Zigbee 拆分；`test_confirm_placeholders_do_not_leak_password_or_localkey`。 |
+| **B-17** | 满足（自动） | confirm → async_create_entry；setup 调 async_config_entry_first_refresh；失败 → ConfigEntryNotReady（test_first_refresh_failure_not_ready）。 |
+| **B-18** | 满足（自动） | `test_setup_8_devices_and_services`：8 台 + hub；实体 Counter == {climate:6, fan:1, light:1}。 |
+| **B-19** | 满足（自动） | `test_cancel_flow_leaves_no_entry_or_leftover`：取消不建 entry、无残留 coordinator/session。 |
+| **B-20** | 满足（自动） | `test_translations_have_all_error_keys` + static：所有 error key 在 zh-Hans/en 存在。 |
 
-### D. 桥接设置（21）
+### C. Reconfigure / Reauth（8）
 
-| 编号 | 结论 | 证据（测试 / 抽查 / 代码） |
+| 编号 | 结论 | 证据 |
 |---|---|---|
-| **B-01** | 满足（C） | `bridgeLoadConfig` 只 GET /api/config 的 devices（含 knx/dp）；http_api 断言 GET shape 保留 knx/dp、无 transport 派生字段。 |
-| **B-02** | 满足（B） | 抽测列表 8 项、摘要 `8 台 · 5 空调 · 1 地暖 · 1 新风 · 1 灯`、标题/副标；搜索是纯本地 filter（bridgeListItemsHTML）。 |
-| **B-03** | 满足（C） | `bridgeAdd`：push 默认 transport=zigbee 草稿并选中；未调用任何写入接口（dirty 由桥验看有）。 |
-| **B-04** | 满足（B） | 抽测编辑区 h3：基本信息/状态与温度/网关模块/KNX 映射 4 条；KNX 行 DP/地址/类型/删除 + 添加映射；Zigbee 为 cid/dp。 |
-| **B-05** | 满足（B） | 抽测：点 Zigbee → confirm 标题「切换传输会清空另一侧的映射字段。」；取消后 .knx-row 仍在；确认后变 cid 编辑器且 .knx-row 0 条。 |
-| **B-06** | 满足（C） | `bridgeValidateAll` 逐条文案：请至少添加一条 KNX 映射。 / DP 重复：{dp}。 / KNX 地址格式应为「段/段/段」，例如 12/1/0。 |
-| **B-07** | 满足（B） | 抽测清空 name → 「请填写设备名称。」+ summary `保存失败：请修正 1 个字段。`；aid/cid/dp/state_dp/temp 区间校验在 bridgeValidateAll 同表。 |
-| **B-08** | 满足（B） | 抽测初始 saveDisabled=true；改名后 `● 有未保存的更改` 且按钮 enabled。 |
-| **B-09** | 满足（B） | 抽测确认框 title `保存并重写 config.yaml？`，body 含「YAML 注释与原有排版会丢失」「config.yaml.bak」；取消/确认。 |
-| **B-10** | 满足（B） | 抽测 保存后 success 横幅/toast 文案一致、rev 更新、表单值 ac2x、文件确有 ac2x 且 .bak 生成；POST body 为 {section:'devices',rev,data}。 |
-| **B-11** | 满足（A） | WK settings 走同一 postConfig：409 → 横幅 + 重新载入 + 保存禁用 → 重载后 rev 更新可再保存。bridge 的 conflict 分支同构（bridgeReloadConflict）。 |
-| **B-12** | 满足（B） | 抽测客户端 400 形态有 summary + 字段字；`bridgeMapServerErrors` 把 devices[i].字段 映射到字段（KNX 行错误聚合到表下，见 P3-4）。 |
-| **B-13** | 满足（A） | WK settings readonly 横幅 + saveDisabled（页面内替换 fetch 模拟 500）；bridge 同样走 `readonly` 分支并设 b.writable=false。 |
-| **B-14** | 满足（C） | bridge/bemfa/st 的 io 分支：横幅 `保存失败：请求发送失败，你的更改仍在表单里。` + [重试] 按钮（data-action *-retry-save）。 |
-| **B-15** | 满足（C） | `bridgeDelete`：topics 有引用→ confirmModal 「该设备仍被 N 个巴法云主题引用（…）」+ [去巴法云主题] 阻止删除；无引用才确认。 |
-| **B-16** | 满足（C） | `tryNavigate` + `bridgeTrySelect`/bridgeAdd 有 dirty confirm「放弃未保存的更改？」；beforeunload 调 isDirty()。 |
-| **B-17** | 满足（B） | 抽测点撤销后可无 confirm 切设备（dirty 清）；`bridgeUndo` 用 baseline deepCopy 并清 touched/notice。 |
-| **B-18** | 满足（C） | 代码无 restart/重启请求；成功文案固定含「重启容器后生效」；`restart_required:true`。 |
-| **B-19** | 满足（A） | WK 校验 prefill 态（banner/cid readonly/候选/保存禁用）；补 aid+name 才可保存（bridgeUpdateChrome prefillBlocked）。 |
-| **B-20** | 满足（B） | 抽测改 ac2 为 ac2x → `brAidHint` 显示；改被引用 ac1 → 客户端 errors 给「主题 AC005 还绑定着旧 aid，请先到巴法云主题改绑。」并阻止保存。 |
-| **B-21** | 满足（C） | @media ≤719：.br-aside 隐藏、手机选择器显示、编辑器整屏、底部 sticky（bottom=tabbar+safe+8）、输入 44/16、保存按钮 min-height 44。 |
+| **C-01** | 满足（自动） | `test_reconfigure_prefill_and_blank_keeps_values`：reconfigure 回填 username/gw_dev，host 只读占位，password/localKey 不显示（留空保持）。 |
+| **C-02** | 满足（自动） | reconfigure 改密码 → login 成功 → async_update_reload_and_abort(data=new) → reload；轮询恢复（test_flow_gaps）。 |
+| **C-03** | 满足（自动） | `test_reconfigure_wrong_auth_keeps_entities`：invalid_auth 留表单，旧 data 不覆盖，实体不动。 |
+| **C-04** | 满足（自动） | reconfigure schema 无 host 字段（占位显示 host）；unique_id=host；同 host 重复添加 abort。 |
+| **C-05** | 满足（自动） | `test_reconfigure_enables_tuya_and_creates_light_entity`：补 local_key/gw_dev → reload 后 TuyaCoordinator + light 实体、可控制。 |
+| **C-06** | 满足（自动） | `test_auth_failure_reauth_success_reloads_and_keeps_options`：reauth 只有密码输入（用户名占位）；成功后 reload，输错留 reauth。 |
+| **C-07** | 满足（自动） | reauth/reconfigure 后 options 保留（同用例断言）；data 更新。 |
+| **C-08** | 满足（自动） | `test_passwords_not_in_flow_errors_or_logs` + caplog 检查：错误/日志不含密码/localKey。 |
 
-### E. 巴法云主题（15）
+### D. Options：参数 / 设备表（22）
 
-| 编号 | 结论 | 证据（测试 / 抽查 / 代码） |
+| 编号 | 结论 | 证据 |
 |---|---|---|
-| **M-01** | 满足（B） | 抽测表头六列正确；topics 来自 /api/config，last 拼 /api/status.topics[].last（bemfaLastMap）。 |
-| **M-02** | 满足（B） | 抽测顶行 `mqtt.bemfa.com:9501 · 已连接`；未启用 → 未启用（pill），未连接 → 未连接。 |
-| **M-03** | 满足（B） | 抽测凭据条文案与要求一致（BEMFA_UID 已配置（不显示）…）；http_api 测响应/页面无任何 secret 值。 |
-| **M-04** | 满足（C） | `bemfaSideHTML` 三卡：巴法云连接 / 主题名后缀规则 5 行 / 固定行为 3 条。 |
-| **M-05** | 满足（B） | 抽测对话框「添加主题」；标签 主题/绑定设备/类型/dp（可选）；6 种 kind；placeholder `留空 = 设备主状态 dp` 在 HTML。 |
-| **M-06** | 满足（B） | 抽测非法 topic → `主题不能为空、不能包含空白或 / + #，且不能重复。`；device/dp 规则在 `bemfaValidateValues`。 |
-| **M-07** | 满足（B） | 抽测 NEW002+ac → 警告「后缀 002 表示灯，与当前类型「ac」不一致。仍可保存，但会先提示。」，kind 改 light 后消失；仍能保存。 |
-| **M-08** | 满足（B） | 抽测 添加→保存→confirm→成功横幅；conflict/readonly/validation 分支与 devices 同构（postConfig 共享）。 |
-| **M-09** | 满足（C） | 删除确认文案 `删除 {topic} 后，小爱 / 米家将不再能控制 {name}。保存并重启容器后生效。` 与 [取消][删除]。 |
-| **M-10** | 满足（C） | 空态 `还没有巴法云主题`+说明+[添加主题]；bemfaCredHTML 在 UID 空时显示未启用提示，无输入框。 |
-| **M-11** | 满足（B） | 抽测最近消息 pills `on`/`—`；3s status → bemfaApplyStatusBits 更新 [data-bm-last]，不触碰 #dlg。 |
-| **M-12** | 满足（C） | 编辑数据行按钮 → openTopicDialog(index) 回填同一表单（topic/device/kind/dp），保存替换 state.bm.topics[index]。 |
-| **M-13** | 满足（B） | 抽测 kind 下拉选项 = 空调 ac / 灯 light / 开关 switch / 插座 socket / 窗帘 curtain / 场景 scene，与 BEMFA_KINDS 一致。 |
-| **M-14** | 满足（C） | `dpHtml`：dp 缺省/空显示「使用设备主状态 DP」；bemfaSave 空 dp 不发该键；validate_topics 也不要求。 |
-| **M-15** | 满足（C） | ≤719：.bm-table thead 隐藏、tr 卡片化，操作按钮 44、无横滚（390 WK）。 |
+| **D-01** | 满足（自动） | options init menu = params / devices / yaml / close（测试流程进入各分支）；无云 MQTT 菜单。 |
+| **D-02** | 满足（自动） | `test_params_validation_and_reload`：仅 gateway_poll_interval / tuya_poll_interval 两字段；无 mqtt/web/云字段。 |
+| **D-03** | 满足（自动） | 轮询 1 / 3601 → 字段错误 `轮询间隔需为 2–3600 的整数。`（test_validators + options 测试）；无端口字段。 |
+| **D-04** | 满足（自动） | `test_params_validation_and_reload`：保存后 option 更新并 reload，新 coordinator update_interval 生效。 |
+| **D-05** | 满足（自动） | `test_device_selector_lists_all_devices_plus_new`：selector 8 台 + ➕ 新增设备；编辑表单含 aid/type/transport 摘要 placeholders。 |
+| **D-06** | 满足（自动） | `test_add_device_tuya_then_edit_knx` 等：新增 Zigbee → reload 出实体，可控制。 |
+| **D-07** | 满足（自动） | `test_add_knx_device_via_options`：填 name/aid/module/state_dp/temp_dp/min/max + 映射 YAML → 保存成功出实体。 |
+| **D-08** | 满足（自动） | `test_knx_validation_errors_in_options`：DP 重复 / 空映射 / addr 非法等文案。 |
+| **D-09** | 满足（自动） | state_dp / temp_dp 不在 knx 键、temp_min≥temp_max → 对应文案（options 测试）。 |
+| **D-10** | 满足（自动） | 缺 cid / dp 非数字 → 对应文案；同 cid 多 aid → warning 不阻断（caplog 断言，仍保存 9 台）。注：warning 仅日志（P2-2）。 |
+| **D-11** | 满足（自动） | `test_existing_device_has_no_aid_field`：已有设备无 aid 字段（占位显示）；重复 aid → `aid 已存在：{aid}。`。 |
+| **D-12** | 满足（自动） | `test_transport_switch_requires_confirm_then_clears`：先 confirm step，确认后另一侧清空；取消回 devices 菜单不变。 |
+| **D-13** | 满足（自动） | `test_delete_device_confirm_and_entity_removed`：确认步骤 → 删除 → reload 后实体消失；无主题引用分支。 |
+| **D-14** | 满足（自动） | `test_import_flow_creates_8_devices` / validators：8 台原字段（module/state_dp/temp_*/knx 或 cid/dp）完整保留。 |
+| **D-15** | 满足（静态/代码审） | `test_option_and_data_keys_are_exactly_the_minimal_set`：OPTION_KEYS 恰 3 个，DATA_KEYS 恰 5 个，无 topics/mqtt。 |
+| **D-16** | 满足（静态/代码审） | 无云 MQTT 主题列表/表单/菜单；`topic` 不在 option keys，设备删除无主题引用逻辑。 |
+| **D-17** | 满足（自动） | `test_yaml_preview_not_applied_until_confirm_and_abort_keeps_state`：先摘要（新增/修改/删除+轮询），确认才替换；取消不变。 |
+| **D-18** | 满足（自动） | `test_export_roundtrip` / `test_yaml_export_and_import_confirm`：导出只含 devices + 2 参数；无凭据/topics；往返一致。 |
+| **D-19** | 满足（自动） | `test_params_save_keeps_entity_ids` / `test_reload_rebuilds_runtime_and_keeps_entity_ids`：reload 后 entity_id 不变，新/删设备生效。 |
+| **D-20** | 满足（自动） | `test_options_validation_keeps_typed_input`：校验错误字段下/表单 error，已填内容保留。 |
+| **D-21** | 满足（静态/代码审） | options 各 step schema 无 password/local_key 字段；密码只在 reconfigure/reauth。 |
+| **D-22** | 满足（自动） | `test_close_and_readonly_error_flow`：完成/关闭不改 options 结构；再开仍显示已保存值。 |
 
-### F. 参数设置（13）
+### E. 实体映射（22）
 
-| 编号 | 结论 | 证据（测试 / 抽查 / 代码） |
+| 编号 | 结论 | 证据 |
 |---|---|---|
-| **P-01** | 满足（A） | WK：`#page-settings [data-st-path]` 恰 10 个，顺序/路径 = §4.5 表；无其他可写 input。 |
-| **P-02** | 满足（A） | WK 断言 credNames = 7 名；仅文本名 + 锁图标，无 value/input；说明含 config/secrets.env。 |
-| **P-03** | 满足（A） | WK 断言 POST body 顶层 keys = {gateway,tuya,web,mqtt,bemfa}，且 bodyHasSecret=false（只含 10 个白名单字段）。 |
-| **P-04** | 满足（C） | `stFieldHTML` 当 shadowed[path] 有 → 黄色 `被 {env} 覆盖：保存后不生效（仍使用 {value}）。`；http_api/shadowed 测试有数据。 |
-| **P-05** | 满足（A） | WK 客户端校验 host → `主机地址不能包含 http://、端口或路径。`；port/interval/prefix 文案在 `stFieldError` 与设计逐字一致。 |
-| **P-06** | 满足（C） | stFieldHTML 为 web.port 插 extra hint `改端口后需同步 docker-compose.yml 的 ports 映射。`（另 p-desc 也写）。 |
-| **P-07** | 满足（A） | WK：保存确认 → 成功 → 409 冲突 + 重载 → readonly；与 §4.3 同构（postConfig 共享）。 |
-| **P-08** | 满足（A） | WK 成功横幅含「重启容器后生效」；settingsSideHTML 代码块 `docker compose restart zsh-bridge`。 |
-| **P-09** | 满足（A） | WK：初始保存禁用；改一项 → `有 1 项未保存的更改` 且按钮可用；成功后再禁用。 |
-| **P-10** | 满足（C） | settings 页不装 status 定时器（config 页都不 3s 刷）；`stUndo` 恢复 baseline 并清 touched。 |
-| **P-11** | 满足（A） | WK fields 列表断言 10 项；标签行右 .field-path 10px mono（gateway.host…），带单位「秒」的 input-wrap。 |
-| **P-12** | 满足（C） | PAGE 无重启/热更新按钮或请求；无 /api/restart 之类端点。 |
-| **P-13** | 满足（A） | WK 390：字段单列（grid-template 1fr）、savebar sticky、input 16px/44、保存按钮 44。 |
+| **E-01** | 满足（自动） | `test_setup_8_devices_and_services`：Counter {climate:6, fan:1, light:1}，无 number/switch/sensor 重复实体。 |
+| **E-02** | 满足（自动） | device registry 8 + hub；identifiers {entry_id}_{aid}、name、manufacturer 智好生活、model 类型标签、via_device hub（测试断言）。 |
+| **E-03** | 满足（自动） | all has_entity_name==True；_attr_name=None；unique_id=f'{entry_id}_{aid}'；改名不改 unique_id。 |
+| **E-04** | 满足（自动） | CoordinatorEntity 默认 available=last_update_success；`test_update_failed_then_recover` / tuya failure → unavailable → 恢复。 |
+| **E-05** | 满足（自动） | ac1 hvac_modes [off,auto,cool,dry,heat,fan_only]、fan_modes [low,medium,high]（测试断言）。 |
+| **E-06** | 满足（自动） | climate.set_temperature → controlKnx 12/4/0, type 2, 26；state.temperature 26（测试断言）。 |
+| **E-07** | 满足（自动） | set_hvac_mode cool → dp1 true + dp4=3；off → dp1 false；非法 mode 被拒（测试）。 |
+| **E-08** | 满足（自动） | set_fan_mode('medium') → dp5=3；未知值 fan_mode=None 不报错。 |
+| **E-09** | 满足（自动） | turn_on/off → dp1 true/false；超界 15/33 → ServiceValidationError 且无请求（类型来自 HA schema，文案为 HA 默认）。 |
+| **E-10** | 满足（自动） | dinuan：hvac_modes off/heat；set_temperature → 11/0/18 type 2；min/max 5/35；无 fan_mode。 |
+| **E-11** | 满足（自动） | xinfeng fan：dp39 on/off；preset_modes low/medium/high；set_preset_mode high→102=5、low→1、medium→3；turn_on 服务含 preset/无效 preset。 |
+| **E-12** | 满足（自动） | light1：light.turn_on/off → cid dp25 true/false；无 brightness（color_mode ONOFF）。 |
+| **E-13** | 满足（自动） | curtain → cover：open/close/stop → dp1 'open'/'close'/'stop'；device_class curtain（test_cover_curtain_and_attributes）。 |
+| **E-14** | 满足（自动） | cover 无 position/tilt；stop 保持最近 open/closed（test_cover_stop_keeps_last_state：open→stop→close→stop→open）。 |
+| **E-15** | 满足（自动） | 首次未 poll 的 ac2/ac3 为 unknown（test_initial_unknown_then_populated_by_rotation），不是 off。 |
+| **E-16** | 满足（自动） | 改名 reload 后 friendly_name 新名，unique_id / entity_id 不变（test_rename_device_via_options_updates_friendly_name_only）。 |
+| **E-17** | 满足（自动） | 删除后实体消失；重建同 aid → unique_id 相同（test_delete_and_readd_same_aid_keeps_unique_id）。 |
+| **E-18** | 满足（静态/代码审） | 无 MQTT discovery / zhsh topic：banned 静态扫描 0、无 mqtt 依赖、无 ha_mqtt 文件。 |
+| **E-19** | 满足（自动） | `test_entity_attributes_contain_no_raw_dps_or_secrets`：attrs 无 dps/zsh_dps、无密码/localKey。 |
+| **E-20** | 满足（自动） | device registry：8 台 device + hub via_device，manufacturer/model 有值（test_setup_entities 断言）。 |
+| **E-21** | 满足（自动） | 标准服务 climate/fan/light/cover 被测试调用（无自定义 service 依赖）。 |
+| **E-22** | 满足（自动） | reload（test_reload_rebuilds_runtime_and_keeps_entity_ids）后 entity_id 集合/实体数一致；unique_id 稳定。 |
 
-### G. 响应式 / 无障碍 / 动效（12）
+### F. 轮询 / 错误 / 并发（14）
 
-| 编号 | 结论 | 证据（测试 / 抽查 / 代码） |
+| 编号 | 结论 | 证据 |
 |---|---|---|
-| **R-01** | 满足（A） | WK `test_no_horizontal_scroll_five_widths`：360/390/768/1024/1440 × 5 视图 scrollWidth ≤ innerWidth。 |
-| **R-02** | 满足（A） | WK 390：5 个 tab 等宽 flex:1、短标签、icon 18、高 60、position fixed；page 底部 padding 含 tabbar+safe-area。 |
-| **R-03** | 满足（A） | WK 390：`inputFontSizes=['16px']`、无 <44 的 input。 |
-| **R-04** | 满足（C） | ≤719 CSS：.dialog width 100%、margin:auto 0 0、radius 16 16 0 0、max-height 90vh；可关闭（native dialog + 取消/Esc）。 |
-| **R-05** | 满足（A） | test_page_static accessibility markers：icon 按钮 aria-label、#toasts aria-live、dialog role=dialog aria-modal=true；桥验 grep 复核 aria-live 3 处。 |
-| **R-06** | 满足（C） | 所有控件原生 button/a/input（Tab 顺序随 DOM）；dialog 原生 modal；confirmModal close 后回焦（prev.focus()）；Esc 为原生 dialog 行为。未做键盘实机（§7）。 |
-| **R-07** | 满足（C） | @media (prefers-reduced-motion: reduce)：animation none + 关 transform（含 :active），保留颜色/opacity transition。 |
-| **R-08** | 满足（C） | 桥验按 sRGB 相对亮度复算 12 组对比度，与 §3.1 数值一致（text 14.75 / muted 6.72 / faint-on-surface2 4.65 …）；状态另有文字/点。 |
-| **R-09** | 满足（C） | grep transition:all=0；UI transition 150/200ms；toast 入场 200ms（无出场位移动画）。 |
-| **R-10** | 满足（C） | hover-only 信息不存在（所有功能有常驻可见控件）；≤719 触控布局（WK 390 操作可用）。 |
-| **R-11** | 满足（C） | aria-busy 只出现在 overviewMarkup 初始 true，renderDeviceCards/失败/加载完都设 false；其它视图无 aria-busy。 |
-| **R-12** | 满足（C） | hhmmss()/nowSS() 本地 24h HH:MM:SS；fmtDur → `N 天 HH:MM`；fmtElapsed → mm:ss；无「刚刚」。 |
+| **F-01** | 满足（自动） | KnxCoordinator / TuyaCoordinator 两个；update_interval 8 / 20s；仅 KNX 时无 Tuya coordinator，空 coordinator 不请求。 |
+| **F-02** | 未验证 | 60 秒真实计时窗口未量（time-travel 不对真实 loop）；已验证每轮只查一个 module 并按序轮转 + interval 值。 |
+| **F-03** | 满足（静态/代码审） | 所有实体继承 CoordinatorEntity，由 coordinator 一次刷新广播；无 per-entity polling（代码）。 |
+| **F-04** | 满足（自动） | test_first_refresh_failure_not_ready：首轮失败 → ConfigEntryNotReady，无 unhandled exception。 |
+| **F-05** | 满足（自动） | test_update_failed_then_recover：query_knx None → UpdateFailed → 实体 unavailable，下次成功恢复。 |
+| **F-06** | 满足（自动） | test_auth_failure_starts_reauth：ConfigEntryAuthFailed → reauth 入口。 |
+| **F-07** | 满足（自动） | test_write_failure_raises_home_assistant_error：写失败抛 HomeAssistantError，不改 state。 |
+| **F-08** | 满足（静态/代码审） | 无额外 timer；命令成功只 _set_state + async_update_listeners；定时轮询仍 8s/20s。 |
+| **F-09** | 满足（自动） | `test_executor_offload_and_async_lock_serializes_commands`：query 在 executor 线程 id；慢 control 下 event loop 未阻塞。 |
+| **F-10** | 满足（自动） | 同 transport 的 asyncio.Lock：并发命令 active max==1（测试）；requests.Session / tinytuya 经 _run 串行。 |
+| **F-11** | 满足（自动） | reload 用例：旧 gateway.session.closed≥1，旧 runtime 被替换；async_unload_entry 走 _async_cleanup + coordinator.async_shutdown。 |
+| **F-12** | 满足（静态/代码审） | reload 走 async_unload_entry→async_setup_entry，旧 coordinator 先 shutdown；无 add_update_listener 双触发（grep 0）。 |
+| **F-13** | 满足（自动） | 改 interval 保存 → reload 后 coordinator.update_interval 新值（test_params_validation_and_reload）。 |
+| **F-14** | 满足（自动） | 只有 KNX 设备时 tuya_coord is None、无 Tuya 请求（test_only_knx_devices_no_tuya_coordinator_or_tuya_requests）。 |
 
-## 6. 遗留 P2 / P3（均不阻断本轮；P0/P1 = 0）
+### H. 迁移 / 回滚（14）
 
-### P2（建议本轮提交前/下一轮处理）
-1. **P2-1 文档残留（tests/README.md 过期）** — `tests/README.md:26-27, 75-96` 仍写「Ran 153 tests … FAILED (failures=1)」「残留…」，
-   而桥栈 P2 修复后全量已 153 OK（本轮复跑 63.064s OK）。建议改为 OK 并把该段移到已修列表。仅文档，不影响产品。
-   **（已处理：Chief 在 commit 前已把 tests/README.md 更新为 153 OK，并把「残留」段改为「已修（第二次）· 设备指纹配对」。）**
-2. **P2-2 Gateway 共享 Session 无锁（并发风险）** — `zsh_bridge/gateway.py:145,169-185`；扫描线程 `scanner.py:133-163` 调
-   `load_modules` 与主循环 `core.py:156` query_knx、HTTP 线程 control_knx 并发使用同一 requests.Session；
-   Tuya 已加 `_io_lock`，Gateway 未加。建议对 Gateway 的 post_api/login 也加同一把 RLock（或按调用新建 session），并补并发测试。
-   真实并发未复现/未实测。
-3. **P2-3 扫描持 Tuya 锁期间阻塞轮询/控制** — `tuya_local.py:77,114-171` 的 `_io_lock` 在整个 `scan_status`（最多约 50s）内持有；
-   `__main__.py:67-82` 主循环 `poll_tuya` 会阻塞（连带 KNX 轮询顺延），HTTP `/api/cmd`（`webui.py:1249` 客户端 12s 超时）对 Tuya 控制可能超时先报
-   「操作失败」而服务端稍后才执行。建议按 cid 分段释放锁 / 控制用 `lock.acquire(timeout)` 返回忙 / 或拆短预算。真实时长未实测。
+| 编号 | 结论 | 证据 |
+|---|---|---|
+| **H-01** | 满足（静态/代码审） | design §10.1 映射表与实现 data/options 键一致（host/username/password/gw_dev/local_key；2 间隔 + devices；mqtt/web 丢弃）。 |
+| **H-02** | 满足（自动） | test_import_flow_creates_8_devices：旧 config.yaml 直接粘贴导入 8 台，忽略 mqtt/web 段。 |
+| **H-03** | 满足（自动） | options 中无 mqtt/web；export YAML 只含 gateway.poll_interval/tuya.poll_interval/devices。 |
+| **H-04** | 满足（静态/代码审） | README / docs/design.md 写清顺序：装集成→停旧 bridge→建 entry→验证→清 discovery（README 顶部 + §10.2）。 |
+| **H-05** | 满足（静态/代码审） | README 有两条路径的 stop 命令（docker compose stop / docker stop）、docker ps 确认、docker update --restart=no。 |
+| **H-06** | 满足（静态/代码审） | README / design §10.4 写明同 localKey 双连风险与“先停旧”；写明旧 bridge 云入口随之停用。 |
+| **H-07** | 满足（静态/代码审） | 文档写明清旧 MQTT discovery（MQTT 设备删 zhsh_* / retained），清完无 zhsh_* 旧实体。 |
+| **H-08** | 满足（静态/代码审） | git status --short config → 空；旧 config.yaml / secrets.env 未改（本轮只读导入）。 |
+| **H-09** | 满足（静态/代码审） | README/design 回滚步骤：删 entry → docker compose up -d zsh-bridge → 8080 与旧 discovery 恢复。 |
+| **H-10** | 满足（静态/代码审） | 文档明确回滚后不要保留 HA zsh_bridge entry，避免双连。 |
+| **H-11** | 满足（静态/代码审） | 文档写明安装集成后不建 entry → 停旧 → 建 entry → 实体出现（无需 scan）。 |
+| **H-12** | 满足（静态/代码审） | 文档说明旧镜像/旧部署目录保留、不删，供回滚。 |
+| **H-13** | 满足（静态/代码审） | design §9.3 / README 列明旧 Web 5 视图 / 扫描 / MQTT discovery / /api/* 不再使用，旧 116 条不再作为契约。 |
+| **H-14** | 满足（静态/代码审） | README 有 docker exec -it <ha容器> sh -c 'nc -vz 192.168.1.2 6668' / wget 检查，并标为待用户验证。 |
+
+### R. 通用约束（8）
+
+| 编号 | 结论 | 证据 |
+|---|---|---|
+| **R-01** | 满足（自动） | manifest requirements 精确 `tinytuya==1.22.0`；无其它依赖、无 npm/前端 bundle/build（contracted 测试）。 |
+| **R-02** | 满足（静态/代码审） | 阶段 1 只有 docs/design.md 变更（阶段记录）；本轮验收只写 docs/acceptance.md，未改产品代码、未 commit/push。 |
+| **R-03** | 满足（静态/代码审） | 无云服务 / 无 MQTT 客户端 / 无主题映射；运行期只访问网关 HTTP 与 6668（静态扫描 + 无 mqtt 依赖）。 |
+| **R-04** | 满足（自动） | 密码不进日志/错误（test_passwords_not_in_flow_errors_or_logs）；attrs 不含凭据（test_entity_attributes_contain_no_raw_dps_or_secrets）；导出无凭据。 |
+| **R-05** | 满足（静态/代码审） | 集成代码无 `import zsh_bridge`（静态测试）；旧包只在仓库；HA loader 只加载 custom_components。 |
+| **R-06** | 满足（静态/代码审） | 无 <style>/--c-/font-family/style=/CSS（静态测试）；全部走 HA 原生表单/对话框 + translations。 |
+| **R-07** | 满足（静态/代码审） | validators 单一来源：Config Flow 导入与 Options 导入共用 parse_import_yaml / normalize_device / 同一错误 key；options 设备编辑同一 validator。 |
+| **R-08** | 满足（静态/代码审） | design §13 / 本报告 §6 如实列未验证；README「未验证」段。 |
+
+## 5. 复核中发现的问题
+
+### P2（不阻断本轮；建议下一轮修）
+1. **P2-1 导入时 poll_interval 缺失 / 越界 → 误导性的错误文案** — `custom_components/zsh_bridge/validators.py:421-431` 对 poll_interval 越界/缺失抛
+   `ImportProblem("invalid_import", "轮询间隔需为 2–3600 的整数。")`；但 `translations/zh-Hans.json` 的 config.error.invalid_import 是
+   「导入内容里没有 devices 列表（或不是列表）。请粘贴完整 config.yaml。」且没有 `{detail}` 占位 → 用户看到错误原因错位、detail 丢失（Config Flow 与 Options 导入同）。
+   另外旧 config.load() 会给缺失的 poll_interval 补默认 8/20，而这里缺失会直接报错（老配置如果省略这两项就导不进来）。
+   建议：给 config 增加 `invalid_interval` 错误 key（或复用 options 的）并带 detail；缺失时回落默认值 8/20 更贴近旧 config.load 语义。
+   桥验探针（HA venv 直接调 `v.parse_import_yaml`）：删掉 config.example 的 gateway/tuya.poll_interval → `ImportProblem invalid_import | 轮询间隔需为 2–3600 的整数。`；
+   `gateway.poll_interval=9999` → 同样 `invalid_import | 轮询间隔需为 2–3600 的整数。`。而 config 的 `invalid_import` 译文为「没有 devices 列表…」且不含 detail。
+2. **P2-2 同一 cid 多 aid 的 warning 只在日志，不出现在 Options UI** — `config_flow.py:772-777` 仅 `_LOGGER.warning(...)`；
+   design §7.3 把「同一 cid 已被 N 个 aid 使用，确认是否多回路。」列为 Options 校验文案，D-10 也要求 warning 但不阻断。
+   建议把该 warning 放进表单 description_placeholders / 结果提示。功能上不阻断已满足（测试断言 caplog）。
 
 ### P3（记录，后续可收敛）
-1. **P3-1 三份同构 notice/保存分支未收敛**：`webui.py:1879`、`2461`、`2870` 的 `*NoticeHTML` 与 `2185-`/`2584-`/`2994-` 保存结果分支结构重复，建议抽公共 helper（当前行为一致）。
-2. **P3-2 3 处 rgba 未 token 化**：`webui.py:262,263,270`（dialog/toast shadow + backdrop）；设计未定义 shadow token，backdrop 值是设计原值。
-3. **P3-3 enabled=false 的文案偏差**：`webui.py:826` 在有 UID 无主题时显示「无订阅主题」而非清单字面「BEMFA_UID 为空」（语义更准确）。建议设计措辞勘误或对齐。
-4. **P3-4 KNX 映射错误聚合在表下**：`webui.py:1828,2049-2050`，`errors[].field` 的 knx 行错误统一进 `#brKnxErrors`，未逐输入高亮；文案齐全。
-5. **P3-5 扫描 GET 轮询无 seq 守卫**：`webui.py:1600-1635` 用 setInterval 1s，慢响应乱序时旧快照可能覆盖新快照；可仿 `statusToken`（1186-1190）加序号。
-6. **P3-6 键盘/焦点未实机**：见 §7，不是缺陷，只是证据级别。
+1. **P3-1 Options 每次保存即结束流程**：设计 §7.1 写「每次修改提交完成后回到菜单（HA OptionsFlow 可循环）」；实现各 step `async_create_entry` 直接结束，需重新点配置进入下一个编辑器。功能正确，非清单项。
+2. **P3-2 validators.MESSAGES 与 zh-Hans 错误文案双份**（`validators.py:29-59` vs translations；除 `{...}` 转义外一致）——当前无漂移，建议加文本一致性测试或单一来源。
+3. **P3-3 `invalid_devices` 文案少了设计的「（共 N 条）」**：`validators.py:419` 只带第一句；设计 §4.4 文本含总数。
+4. **P3-4 `async_step_close` 用 `async_create_entry(data=self._options())`**：虽然值未变，但 OptionsFlowWithReload 会触发一次 reload（无害）。
+5. **P3-5** A-01 的「version 与 tag 对齐（推荐 v1.0.0）」未打 tag（未 push，推荐项不阻塞）。
+6. **P3-6** 设置失败后 `entry.runtime_data` 指向已 cleanup 的 runtime（HA 重试会覆盖）；仅观察项。
 
-## 7. 未验证清单（如实标注，不写「已验证」）
+## 6. 未验证清单（如实标注）
 
-- **真实网关形状**：`loadModules` 的真实 data 结构、`subdev_query().data.online` 的真实条目形状/字段（本轮按多别名防御式解析 + fake；未连真机）。
-- **真实 6668 并发/时长**：真实 tinytuya 连接上扫描与 20s 轮询并发、`_io_lock` 排队、扫描真实 45–60s 时长；本轮只验证 deadline 机制（fake clock）。
-- **真实 NAS / Docker**：compose `./config:/config` rw 挂载的 UID/权限是否可写、容器重启后生效、只读挂载的真实 500 路径
-  （本轮用 chmod 444 与页面内替换 fetch 模拟，未见真容器）。
-- **真机 Safari / iOS / 触屏 / 读屏 / 完整键盘 Tab/Esc 焦点返回**：本轮只有 macOS WKWebView（1440/390/360/768/1024）；
-  G-08、R-06 的键盘行为是按 CSS/原生 dialog 规范 + 代码审，未实机。
-- **真实 HA discovery / 巴法云 MQTT 端到端**：本轮未改协议，未连真实 broker/HA。
-- **真实设备全量控制**：本轮 fake core/gateway/tuya；示例 config 无 curtain 设备，O-14 只有代码证据。
-- **Ardot PNG 与 SVG 的像素级一致性**：design §9 保留的未验证项（本轮未重导）。
-- **未实机触发的 UI 分支（仅代码审）**：O-14 curtain 三键、S-14/S-15 error/空态渲染、B-15 删除引用阻断、B-16 离开确认、
-  B-14 IO 失败重试、M-09 删除确认、P-04 shadowed 行展示；多数在 153 项中由单元/HTTP/静态覆盖或本轮 WK 抽查，但未全部上屏点过。
-- **`python -m zsh_bridge` 真实联调**：本轮只在临时 CONFIG_DIR、假地址、无 secrets 下做了启动 smoke（/ 200、/api/status 200），
-  未连通真实网关/MQTT。
+- **A-02** HACS 真实端到端安装 / 列表搜索；**A-08** manifest 依赖安装失败的真实 HA 行为 —— 无真实 HA+HACS 实例。
+- **F-02** 真实 60 秒计时窗口（只自动验证「每次只查 1 个 module + 轮转 + interval 值」）。
+- **真实网关** `queryKnx` / `controlKnx` / `loadModules` / `subdev_query` 返回形状与耗时（沿用旧阶段未验证）；
+  HA 2026.8.3 + Python 3.14.2 下的真实 KNX HTTP 操作。
+- **真实 Tuya 6668 并发**、HA reload 时真实连接清理；tinytuya 1.22.0 在 HA 依赖下只验 import。
+- **HA Docker 网络**到网关 80 / 6668 的连通性；Docker daemon 本机没跑。
+- **hassfest / HACS action 真实校验**；真实 HA UI 渲染/浏览器翻译显示；exact entity_id 中文 slug。
+- **旧 MQTT retained discovery 清理实况**；真实 HA 重启后实体数保持不变（只有 reload 测试）。
+- 其它 design §13 所列：`current_temperature` 无 DP（不伪造）、`queryKnx` mode/fan DP 值语义来源 config 注释、动态设备表 UX 等。
 
-## 8. 结论
+## 7. 结论
 
-**通过（P0 = 0，P1 = 0）。** 116/116 条验收项有实现证据；153 项自动化测试全绿（63.064s，EXIT=0）；
-桥验补充的 WKWebView 抽查与启动 smoke 均通过；必查三项（同类交互一致、重复实现收敛、无硬编码设计令牌）通过；
-约束（无新依赖/无构建、secrets 未入库、旧接口兼容、未 push）均满足。
+**通过（P0 = 0，P1 = 0）。** 118 条清单：115 条有满足证据（自动 83 + 静态 32），3 条未验证（A-02 / A-08 / F-02）；不通过 0。
+84 项 pytest 全绿（2.62s；当时测试目录，现 `tests/` 117 项）、旧 standalone 153 项 unittest 全绿（整理时已删）；无 bemfa / paho / MQTT 残留；manifest 仅 tinytuya==1.22.0；
+必查三项通过；未 commit / 未 push。
 
-遗留 P2 3 项、P3 6 项与 §7 未验证项已如实列出，均不阻断本轮验收；建议 P2-1 在统一 commit 前更新 tests/README.md，
-P2-2/P2-3 记为下一轮并发硬化项（真机并发仍属未验证）。
+遗留 P2 2 项（导入轮询区间错误文案、同 cid warning 不在 UI 展示）与 P3 6 项不阻断本轮；§6 未验证项如实保留。

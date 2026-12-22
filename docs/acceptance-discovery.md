@@ -1,9 +1,11 @@
 # zsh_bridge HA 集成 · 扫描网关 Zigbee 设备并批量添加灯 · 最终验收报告
 
+> 仓库整理注（2026-12-22）：本文是仓库整理前的阶段验收历史记录；其中提及的旧 standalone 包、旧测试与 legacy README 已在整理中删除，当前结构见 README。
+
 - 验收人：桥验（阶段 4 · 验收）
 - 日期：2026-12-22
-- 基线：`git fd45768`（未 commit / 未 push；工作区改动：custom_components 扫描实现 + translations + README + tests_ha + 文档）
-- 契约：用户需求 + `docs/ha-discovery.md` §11 的 59 条验收清单（S-01…S-59；A15 · B16 · C15 · D13）
+- 基线：`git fd45768`（未 commit / 未 push；工作区改动：custom_components 扫描实现 + translations + README + tests + 文档）
+- 契约：用户需求 + `docs/design-discovery.md` §11 的 59 条验收清单（S-01…S-59；A15 · B16 · C15 · D13）
 - **结论：通过。P0 = 0，P1 = 0，P2 = 0。** 59 条全部满足（自动 57 · 静态/代码审 2：S-37、S-59）；环境级未验证见 §6。
 
 ## 0. 覆盖统计（59 条）
@@ -22,7 +24,7 @@ S-39 另做代码审（无 async_reload / 无 add_update_listener）。
 ## 1. 复核命令与实测输出
 
 ```text
-$ /tmp/ha_test_venv/bin/python -m pytest -q tests_ha
+$ /tmp/ha_test_venv/bin/python -m pytest -q tests
 ........................................................................ [ 61%]
 .............................................                            [100%]
 117 passed in 9.61s
@@ -33,7 +35,7 @@ Ran 153 tests in 65.082s
 OK
 EXIT=0
 
-$ grep -c '^- \[ \] \*\*S-' docs/ha-discovery.md
+$ grep -c '^- \[ \] \*\*S-' docs/design-discovery.md
 59
 
 $ grep -rniE 'bemfa|paho|小爱|米家|巴法云|zhsh' custom_components/zsh_bridge hacs.json | wc -l
@@ -46,23 +48,23 @@ $ git status --short
  M custom_components/zsh_bridge/strings.json
  M custom_components/zsh_bridge/translations/en.json
  M custom_components/zsh_bridge/translations/zh-Hans.json
- M tests_ha/README.md
- M tests_ha/fakes.py
- M tests_ha/test_options_flow.py
+ M tests/README.md
+ M tests/fakes.py
+ M tests/test_options_flow.py
 ?? custom_components/zsh_bridge/discovery.py
-?? docs/ha-discovery-test-report.md
-?? docs/ha-discovery.md
-?? tests_ha/test_discovery_flow.py
-?? tests_ha/test_discovery_gaps.py
+?? docs/test-report.md
+?? docs/design-discovery.md
+?? tests/test_discovery_flow.py
+?? tests/test_discovery_gaps.py
 $ git diff --check        # 无输出
 ```
 
 桥验另做的核对（一次性脚本/读码，不入库）：
-- 逐项按 59 个 S-ID 建表：脚本断言 ID 集合与 docs/ha-discovery.md 完全一致（118 → 本轮 59，无缺无重）。
+- 逐项按 59 个 S-ID 建表：脚本断言 ID 集合与 docs/design-discovery.md 完全一致（118 → 本轮 59，无缺无重）。
 - 文件与测试数：新增 `test_discovery_flow.py` 15 项 + `test_discovery_gaps.py` 18 项 = 33；84 + 33 = **117**。
 - 读 diff：discovery.py（289 行）、config_flow.py 扫描段、`__init__` 的 scan_in_progress 字段、三份翻译、README。
 - 抽查断言：15/16/26/25/1 真机数字、`[1.5,1.5]` sleep、deadline=start+60、33 实体 Counter、两真实 Options flow stale。
-- 静态：无 `async_reload`/`add_update_listener`；manifest 仍 `["tinytuya==1.22.0"]`；未改旧 `zsh_bridge/`；无新依赖/构建；未 commit（HEAD fd45768）。
+- 静态：无 `async_reload`/`add_update_listener`；manifest 仍 `["tinytuya==1.22.0"]`；无新依赖/构建；未 commit（HEAD fd45768）。
 
 ## 2. 用户需求逐项核对
 
@@ -77,7 +79,7 @@ $ git diff --check        # 无输出
 | 不重复添加 | 满足 | is_added 看 dp/state_dp（任意 type）；stale_selection；select_all 重复提交 stale；重扫 → scan_all_added |
 | 不动已有 8 台设备 | 满足 | 新 devices[:8] 深等、顺序不变；entry.data 不变；轮询参数不变 |
 | 扫描只读、用户勾选确认后才改 options | 满足 | 扫描前后 entry.options/data、coordinator _state/_poll_index 深比较不变；只有 submit 才 async_create_entry |
-| 不新增依赖 / 无 bemfa/paho / 不改旧 zsh_bridge | 满足 | manifest 仍仅 tinytuya==1.22.0；banned 词 0；旧包无 diff |
+| 不新增依赖 / 无 bemfa/paho | 满足 | manifest 仍仅 tinytuya==1.22.0；banned 词 0 |
 | 不 commit / 不 push | 满足 | HEAD 仍 fd45768；全部在工作区 |
 
 ## 3. 重点审阅
@@ -120,7 +122,7 @@ $ git diff --check        # 无输出
 
 ### 3.6 约束复核
 - 无 bemfa / paho / 小爱 / 米家 / 巴法云 / zhsh 命中；无 MQTT 客户端；manifest requirements 仍为 `["tinytuya==1.22.0"]`；无新依赖/构建。
-- 未改旧 `zsh_bridge/` 包与 `config/`；README 加扫描说明；`docs/ha-design.md` 未改（按设计 S-59：S-01 取代 D-01 菜单项数）。
+- README 加扫描说明；`docs/design.md` 当时未改（按设计 S-59：S-01 取代 D-01 菜单项数）。
 - `git diff --check` 无输出；HEAD fd45768，未 commit / 未 push。
 
 ## 4. 59 条逐条结果
@@ -204,7 +206,7 @@ $ git diff --check        # 无输出
 | **S-56** | 满足（自动） | 主流程重扫：channels 26 / added 26 / addable 0 → scan_all_added。 |
 | **S-57** | 满足（自动） | `test_scan_translation_contract` + `test_scan_translations_load_runtime`：zh/en/strings key 与占位符一致、运行期加载。 |
 | **S-58** | 满足（自动） | `test_discovery_contract_static` + contract 静态：无 <style>/--c-/CSS 令牌；仅 HA 原生 menu/progress/SelectSelector/BooleanSelector。 |
-| **S-59** | 满足（静态/代码审） | docs/ha-discovery.md §1.4/§10 写明 S-01 取代 ha-design D-01 的菜单项数、扫描纳入范围；ha-design.md 未改（按设计）。 |
+| **S-59** | 满足（静态/代码审） | docs/design-discovery.md §1.4/§10 写明 S-01 取代 design.md D-01 的菜单项数、扫描纳入范围；design.md 当时未改（按设计）。 |
 
 ## 5. 遗留 P2 / P3
 
@@ -217,7 +219,7 @@ $ git diff --check        # 无输出
 3. **P3-3 「其中已配置补查 {configured} 个」= len(configured_cids)**（configured 全部，不是"不在 online 的那部分"）；真机数据同值（1），一般场景措辞略偏；建议改成 `len(set(configured)-set(online))` 或改文案。
 4. **P3-4 subdev 重试循环未按剩余预算跳过 sleep**（§3.2 伪代码有「预算还有」）；实际每次 socket timeout 4s×3 + sleep 3s 远小于 60s，暂未见越界，建议补上判预算。
 5. **P3-5 `channels` SelectSelector 设 `custom_value=True`**（桥栈已披露）：让无效值进入表单触发 invalid_selection；UI 多一个自定义输入口，options 仍只含 25 个 addable。属有意折衷，建议后续确认 HA 前端体验。
-6. **P3-6 原测试 `test_aid_name_generation_conflicts_and_fallbacks` 仍有一句 `... or True` 恒真断言**（`tests_ha/test_discovery_flow.py:512`）；但新增 `test_aid_sha1_long_cid_exact_and_long_name` 与 `test_aid_conflict_with_existing_uppercase_aid_in_flow` 已作严格断言 → 不构成假通过，建议清掉旧恒真句子。
+6. **P3-6 原测试 `test_aid_name_generation_conflicts_and_fallbacks` 仍有一句 `... or True` 恒真断言**（`tests/test_discovery_flow.py:512`）；但新增 `test_aid_sha1_long_cid_exact_and_long_name` 与 `test_aid_conflict_with_existing_uppercase_aid_in_flow` 已作严格断言 → 不构成假通过，建议清掉旧恒真句子。
 
 ## 6. 未验证（环境级，如实标注）
 
@@ -231,6 +233,6 @@ $ git diff --check        # 无输出
 ## 7. 结论
 
 **通过（P0 = 0，P1 = 0，P2 = 0）。** 59/59 条满足（自动 57 · 静态 2），关键 12 条全部自动化覆盖；
-`tests_ha` 117 passed（9.61s）、旧 `tests/` 153 OK（65.082s）；真机数字 15/16/26/25/1、3 次重试、deadline、stale/重复防护、
-只读与 8 台不动均有断言；无 bemfa/paho、无新依赖、旧 zsh_bridge 未动、未 commit / 未 push。
+`tests` 117 passed（9.61s；当时测试目录）；真机数字 15/16/26/25/1、3 次重试、deadline、stale/重复防护、
+只读与 8 台不动均有断言；无 bemfa/paho、无新依赖、未 commit / 未 push。
 P3 6 条与 §6 未验证项如实保留，不阻断本轮。

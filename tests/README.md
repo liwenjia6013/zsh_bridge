@@ -1,85 +1,88 @@
-# zsh_bridge 自动化测试
+# HA 2026.8.3 集成自测（桥栈）
 
-阶段 3（测试）从零建立。只用标准库 `unittest` + 项目已有依赖；**不新增依赖、不改业务代码**。
-全部用例用 `config/config.example.yaml` 的临时副本 + fake gateway/tuya/HA/巴法云；**不碰**
-`config/config.yaml` / `config/secrets.env`，不连真网关。HTTP 测试起真实 `WebUI`，端口用
-临时端口（内存里把 `web.port` 改成 0，不改磁盘配置）。
+**环境**：`/tmp/ha_test_venv`
+（Python 3.14.2 · homeassistant 2026.8.3 · pytest-homeassistant-custom-component 0.13.357 ·
+pytest 9.0.3 · habluetooth 6.26.5；`tinytuya==1.22.0`）
 
-## 怎么跑
-
-在项目根目录：
+**运行**（在仓库根）：
 
 ```bash
-# 全量（含 WKWebView 前端关键路径；macOS 约 65 s）
-.venv/bin/python -m unittest discover -s tests -v
-
-# 分模块
-.venv/bin/python -m unittest tests.test_config_store -v   # 57
-.venv/bin/python -m unittest tests.test_scanner -v         # 26
-.venv/bin/python -m unittest tests.test_parsers -v         # 23
-.venv/bin/python -m unittest tests.test_http_api -v        # 24
-.venv/bin/python -m unittest tests.test_page_static -v     # 13
-.venv/bin/python -m unittest tests.test_delivery_guards -v # 5
-.venv/bin/python -m unittest tests.test_frontend_wk -v     # 5（约 50 s）
+/tmp/ha_test_venv/bin/python -m pytest -q tests
+# 117 passed in ~10s
 ```
 
-2026-12-19 阶段 3 实测：**Ran 145 tests in 62.373s — OK**（exit 0）。
-P2 回归补 8 条后：**Ran 153 tests in 63.382s — OK**（改名 warning 两轮修复后全量复跑；`docs/acceptance.md` 记录 63.064s OK）。
+`tests/pytest.ini` 设 `asyncio_mode = auto`；`conftest.py` 把仓库根加入 `sys.path`、
+启用 `enable_custom_integrations`。全部网络用 fake（`fakes.py`）——不连真网关。
 
-- `test_frontend_wk` 需要 macOS + clang（用系统自带 WebKit 编译 `tests/wk_runner.m` 到临时目录）。
-  非 macOS / 没有 clang 时整类 `skip`，不报失败。
-- `test_page_static` 的 JS 语法检查用系统自带 JavaScriptCore `jsc`；
-  找不到 `jsc` 时该条 `skip`。
-- chmod 444 / 555 的 readonly 用例在 root 下自动 `skip`（root 仍能写，无法模拟只读）。
+## 覆盖
 
-## 各文件覆盖
-
-| 文件 | 覆盖 |
+| 文件 | 内容 |
 |---|---|
-| `support.py` | 临时 config、fake gateway/tuya/HA/巴法云、内嵌 HTTP 客户端、`start_ui_server` |
-| `test_config_store.py` | 含 8 条 `AidRenameWarningRegressionTests`；`params` 10 白名单字段边界；devices 校验（aid 格式/唯一、name、type、KNX 映射/addr/type/state_dp/temp_dp/温度区间/重复 DP、cid/dp/state_dp）；topics 校验（topic 唯一/非法字符、device 存在、6 种 kind、dp 可选、后缀 warning）；400 逐字段 errors、409 stale rev、未知 section；成功保存后 rev 变化、`.bak` 字节等于旧文件、新 YAML 有效、其它 section 保留、泄漏临时文件清理；io_error（mock os.replace）；并发同 rev 一胜一冲突；chmod 444/555 readonly；`shadowed`（env/secrets.env/缓存）；JSON 不泄漏凭据；不改内存 cfg / 不动 secrets.env |
-| `test_scanner.py` | idle → running → done；partial（source 失败 / 逐项 dps 失败）、error；running 重复 start 不重开（只调一次网关）；`online:null` 原样保留（与 False 区分）；cid/module → aids 匹配（同 cid 多 aid）；未桥接排前；name 回退；snapshot deepcopy 且不产生 I/O；不写 `core.state` / 不动 `last_knx_poll` / `last_tuya_poll`；deadline 透传、fallback `status` 循环超时标「扫描超时」、`budget_s=0`；旧接口 `load_modules()` / `online_nodes()` 回退；`json_safe` |
-| `test_parsers.py` | `parse_load_modules_data` 防御式解析（list/wrapper/children/mapping/JSON 串/别名键/坏格式报错 ≠ 空结果）；`_parse_online_tokens`；`TuyaLocal.scan_status` 的 deadline/异常结果（注入假 tinytuya，不走网络） |
-| `test_http_api.py` | `GET /` 是新 UI；`/api/status` 旧顶层键与 links/devices/topics 字段；`/api/cmd` 旧 `{ok,aid,dp,value}` 与布尔字符串化；`/api/scan` idle/GET 不触 I/O/POST 202/重复 200→done/partial/error、扫描不动 config 与 core.state；`/api/config` GET 形状与 rev；POST params/devices/topics 成功、400、409、500 readonly、未知 section、坏 JSON、>512KB body、客户端 path 被忽略；响应不含 secrets |
-| `test_page_static.py` | `:root` 恰好 19 个 `--c-*`（按 §3.1 裁决，原「20」是笔误）且值匹配设计；`:root` 外无裸 hex；其余设计令牌齐全；无 `alert(`/`confirm(`；无外链资源；无密码输入框/`_secrets`；5 个导航顺序与短标签；关键文案锚点；a11y 标记；JS 语法用 `jsc` 编译通过 |
-| `test_delivery_guards.py` | `docker-compose.yml` 的 `./config:/config` 已可写（无 `:ro`）；`.gitignore` 覆盖 `.bak`/临时文件；README 写了 `/api/scan` `/api/config` 与保存行为；未新增 Python 依赖；`__main__` 传 `config_dir` 且按 `gw_local_key` 建 TuyaLocal |
-| `test_frontend_wk.py` | 真 WKWebView（1440×1000）跑：现状 8 卡 / 5 链路 / 侧栏 232 / 无横滚 → 聚焦设温输入改 28 后等 3.6 s 仍是 28（3 秒轮询不覆盖）→ 点导航进扫描（进入不自动 POST）→ 点开始扫描（running 按钮禁用、计时 `mm:ss`、约 1 s 轮询）→ done（5/3/2 摘要、3 在线 2 未知 0 离线、筛选计数）→ 「去桥接」带入页（横幅、cid 只读、dp 空、候选 dps、未填 aid 保存禁用、带入前无 POST）→ 设置页 10 字段、7 凭据名、无 secret、前端校验、首次保存确认 → 成功横幅/toast/落盘/`.bak` → 409 冲突横幅/保存禁用/重新载入 → 500 readonly 横幅（该分支用 page 内替换 fetch 模拟）→ 390 手机（侧栏隐藏、tabbar 60、5 短标签、输入 16px/≥44、无横滚）→ 360/390/768/1024/1440 五宽度五视图无横向滚动、侧栏 232/72/隐藏。`wk_runner.m` 在页面 document-start 注入 `window.__fetchLog` 记录 fetch 方法与时间 |
+| `test_smoke.py` | manifest/version/requirements；HA 加载集成；空设备 entry 可 setup/unload；中文 `config` / `options` 翻译运行期可加载 |
+| `test_validators.py` | config.example 8 台设备规范化；`parse_import_yaml`（正常 / invalid_yaml / invalid_import / invalid_devices / 忽略 mqtt+web）；导出→导入往返；KNX YAML 往返 + 非法 addr/type/DP/重复 DP；轮询边界 2–3600；host 校验；state_dp/temp 校验；同 cid warning 不阻断 |
+| `test_config_flow.py` | user 菜单；手动 flow 全程（invalid_host 不发请求 / cannot_connect / invalid_auth / tuya 缺字段 / confirm / create_entry）；同 host abort already_configured；粘贴导入（摘要、host 预填、8 devices/8/20、无 bemfa 字段）；三类导入错误保输入；读 `/config/zsh_bridge_import.yaml`；reconfigure（host 只读占位、错误不写入、成功更新 data 保留 options）；reauth 只问密码；所有用到的 error key 在 zh/en 翻译中存在 |
+| `test_setup_entities.py` | 8 台设备 setup：6 climate / 1 fan / 1 light；device registry 9 条（8 + hub）via_device；unique_id；首次刷新只查 module 255；ac1 状态来自 dp；`climate.set_temperature` → `controlKnx(12/4/0,2,27)`；set_hvac_mode / set_fan_mode / 越界温度不请求；6 次 refresh 轮完 7 个 module 再回 255；fan preset → dp102；dinuan；light → set_dp `25`；unload 关 session；UpdateFailed → unavailable → 恢复；首次刷新失败 → SETUP_RETRY（ConfigEntryNotReady）；只有 Tuya 设备时无 KNX coordinator；cover open/close/stop + device_class；auth 失败触发 reauth flow；写命令失败抛 HomeAssistantError 不改状态 |
+| `test_options_flow.py` | init 菜单 5 项（含 scan）；params 校验 + 保存后 reload 生效（间隔 11/25）；设备表选择器 + 新增 Tuya 设备（重复 aid / 坏 dp 报错 → 成功 → reload → 新实体）；编辑 ac1（坏 addr / state_dp 不在映射报错 → 改名成功）；删除设备确认 → 实体从注册表消失；YAML 导出（无凭据、字段只 devices+2 参数）→ 改轮询导入 → 摘要 → 确认；非法 YAML 留表单；切换传输确认（取消 / 确认后清空旧侧字段再填 KNX）；close 不改 options |
 
-## 没覆盖 / 未验证（如实标注）
+## 未覆盖（如实）
 
-- **真实设备**：真实网关 `loadModules` / `subdev_query` 的返回形状与耗时、真实 Tuya 6668 并发锁、
-  真实 KNX 控制/轮询、真实 HA discovery / 巴法云 MQTT —— 全程 fake，**未验证**。
-- **真实 NAS / Docker**：compose `:rw` 挂载、文件属主/权限（NAS 用户 UID 是否可写）、容器重启后生效 —— **未验证**。
-- **真实浏览器**：只在 macOS WKWebView 上自动跑（桌面 1440、手机 390、360/768/1024）；
-  真手机 Safari、触屏手势、读屏软件、完整键盘 Tab 顺序 —— **未验证**。
-- **前端未自动化分支**：桥接设置完整增删改/传输切换/删除引用阻止、巴法云主题 CRUD/对话框、
-  现状页设备控制失败内联错误/温度步进/日志滚动与筛选/3 秒刷新不覆盖输入等、
-  scan 的 partial/error UI 态（后端状态与 HTTP 已测，页面分支未跑）、
-  服务端 400 `errors[].field` 映射到字段下方（客户端校验已跑）、IO/网络失败横幅、只读首屏横幅。
-  这些由桥栈先前 WK 自测覆盖过，但**本次自动化未覆盖，不算本次已验证**。
-- **扫描时间**：45–60 秒真实预算只验证了 deadline 机制（0 预算、假 clock），未实测真实耗时。
-- **并发**：只测了 config_store 同 rev 并发与 scanner 重复 start；真实 6668 并发未测。
-- **全部 116 条验收**：本次只按分工测扫描接口、config 读写、旧 API 兼容、新 UI 关键路径；
-  116 条全量由阶段 4 桥验执行。
-- **root 用户下 readonly 用例**自动 skip（本机非 root 已跑）。
+- 真实 HACS 安装、真实 HA UI 的前端渲染/DOM、真实翻译在浏览器的显示（仅验证后端翻译加载）。
+- 真实网关的 `loadModules` / `queryKnx` / `subdev_query` 形状、真实 6668、真实并发 / reload 时序。
+- Docker HA 网络到网关 80 / 6668；Docker daemon 本机未运行。
+- HA 内置 hassfest/HACS 校验动作；只有 manifest/translations JSON 的本地断言。
+- 真实 60 秒计时轮询（只验证了每 refresh 只查一个 module 且按 module 轮转）。
 
-## 本轮发现的问题（未改产品代码）
+## 桥测独立补测（阶段 3，52 项）
 
-### 已修：`validate_devices`「改 aid」warning 按数组下标比较导致删除/重排误报（P2）
+桥栈原 32 项之外，桥测新增 5 个文件（共 52 项）：
+`test_contract_static.py`、`test_flow_gaps.py`、`test_options_gaps.py`、
+`test_entity_gaps.py`、`test_protocol_gaps.py`。
 
-桥栈已改为 aid 集合差（removed × added）配对。回归用例见
-`AidRenameWarningRegressionTests`（8 条）：删除 ac5 → `[]`；倒序/中间项挪到最前 → `[]`；
-真改名 ac2→ac2x → 正确 exact 文案；重排+改名 → 只报真改名；两处改名 → 两对都正确；
-新增设备（append / 插到最前）→ `[]`；改名+删除（删的在改的后面）→ 正确。
+```bash
+/tmp/ha_test_venv/bin/python -m pytest -q tests
+# 84 passed（桥栈修复 3 缺陷后复验）
+```
 
-### 已修（第二次）：改名 + 删除同时的配对误报（P2 边界）
+首轮实测发现的 3 个缺陷（曾作为失败用例留证，桥栈修复后已全部转绿；未改产品代码）：
+`test_fan_turn_on_service`（P1 · ZshFanEntity.async_turn_on 签名与 HA 2026.8.3 不兼容）、
+`test_cover_stop_keeps_last_state`（P2 · stop 后状态 unknown）、
+`test_host_uniqueness_is_case_insensitive`（P2 · host unique_id 未 lower）。
+完整证据与 118 条覆盖归类：`docs/test-report.md`。
 
-第一版修复（aid 集合差 + 顺序 zip）在「删除 ac5 且 xinfeng→xin2」时仍会把已删的 ac5 配给 xin2。
-桥栈随即改为**设备指纹**配对：KNX 用 `module + sorted(knx dp → addr,type)`，Zigbee 用 `cid + dp`；
-指纹在 removed 或 added 中不唯一时不配对（宁可不报，不误配）。
+## 扫描网关设备补充测试（docs/design-discovery.md）
 
-验证：删除 ac5 → `[]`；倒序/中间项挪最前 → `[]`；真改名 ac2→ac2x → 正确文案；
-重排+改名 → 只报真改名；两处改名 → 两对正确；新增设备 → `[]`；
-**删除 ac5 + xinfeng→xin2 → `['aid xinfeng → xin2：修改 aid 会改变 HA 实体 topic。']`**；
-删除 + 新增无关设备 → `[]`。
-用例见 `AidRenameWarningRegressionTests`（8 条）；P2 修复后全量 153 项 OK。
+桥栈自测 `test_discovery_flow.py` 15 项 + 桥测补测 `test_discovery_gaps.py` 18 项：
+
+```bash
+/tmp/ha_test_venv/bin/python -m pytest -q tests
+# 117 passed in ~10s（84 + 15 + 18）
+```
+
+覆盖：init 菜单含 scan；scan → SHOW_PROGRESS → scan_result → scan_select → select_all → create_entry；
+真机数据 15 online / 16 cid / 26 通道 / addable 25 / added 1 → 8→33 设备（reload 后 33 实体）；
+scan_config 空 / 全部已添加 / scan_error / scan_no_tuya / scan_busy；subdev 3 次重试（1.5s×2）；
+3 次失败但已配置 cid 有候选 → partial scan_result；无候选 → scan_error；缺失 dps 补读一次；
+dps 读取失败 / 扫描超时 issues；no_selection / invalid_selection / stale_selection；
+aid 冲突 `_2` / 非法字符 / 长 cid sha1 兜底；name 重名 ` (2)`；扫描只读（不调 KNX / set_dp / 不改 options）。
+
+夹具：`fakes.FakeTuya` 新增 `online_nodes_detailed()` / `scan_status(cids, deadline=None)` 与
+`online_failures` / `online_always_fail` / `scan_status_queue` / `scan_missing` 等可控字段；
+`FakeTuya.default_dps_by_cid` 可设置 setup 时的 dps。
+旧的 `test_options_flow.py` 只同步了 1 行 init 菜单断言（加 `"scan"`）。
+
+未覆盖（新增）：真机 60s 预算计时、真机前端 progress 观感、真机并发双窗口、
+扫描期间 Tuya 轮询被 `_io_lock` 推迟的实际表现、真实 `subdev_query` 形状（仍由设计 §8 标注）。
+
+## 桥测独立补测·扫描（阶段 3，18 项）
+
+`tests/test_discovery_gaps.py` 补扫描的 59 条验收缺口（翻译/占位符、导航重扫、
+25 选项排序、真机 outcome 细节、deadline/预算、state_dp 判定、partial 后勾选保存与
+light 控制、unknown→poll、per-entry flag、select_all stale、重复提交、大写 aid 冲突、
+只读状态深比较、真实双 Options flow stale）。
+
+```bash
+/tmp/ha_test_venv/bin/python -m pytest -q tests
+# 117 passed（桥栈 99 + 桥测 18）
+```
+
+报告：`docs/test-report.md`。桥测侧只改 `tests/` 与本报告。

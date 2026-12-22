@@ -1,0 +1,150 @@
+# 旧 zsh-bridge config.yaml 的精简样例（只保留导入用到的字段）。
+# 用法：HA → 设置 → 设备与服务 → 添加集成 → 智好生活桥 → 从现有 config.yaml 导入 → 粘贴本文件全文。
+# 凭据（GW_USER / GW_PASS / GW_DEV / GW_LOCAL_KEY）不写在这里，在 Config Flow 的网关/Tuya 步骤单独填。
+# gateway.host 只用于预填网关地址，实际以 Config Flow 里填的为准。
+# DP 语义约定（设计示例，按实际网关为准）：ac 的 dp4: auto=2 cool=3 dry=0 heat=1 fan_only=9；
+# dp5 风档 low=1 medium=3 high=5；freshair dp102 风档同为 1/3/5；thermostat 设温 dp32。
+gateway:
+  host: 192.168.1.100
+  poll_interval: 8
+tuya:
+  poll_interval: 20
+devices:
+- aid: ac1
+  name: 空调1
+  type: ac
+  module: '255'
+  state_dp: '1'
+  temp_dp: '2'
+  temp_min: 16
+  temp_max: 32
+  knx:
+    '1':
+      addr: 12/1/0
+      type: 0
+    '2':
+      addr: 12/4/0
+      type: 2
+    '4':
+      addr: 12/2/0
+      type: 1
+    '5':
+      addr: 12/3/0
+      type: 1
+- aid: ac2
+  name: 空调2
+  type: ac
+  module: '256'
+  state_dp: '1'
+  temp_dp: '2'
+  temp_min: 16
+  temp_max: 32
+  knx:
+    '1':
+      addr: 12/1/1
+      type: 0
+    '2':
+      addr: 12/4/1
+      type: 2
+    '4':
+      addr: 12/2/1
+      type: 1
+    '5':
+      addr: 12/3/1
+      type: 1
+- aid: ac3
+  name: 空调3
+  type: ac
+  module: '257'
+  state_dp: '1'
+  temp_dp: '2'
+  temp_min: 16
+  temp_max: 32
+  knx:
+    '1':
+      addr: 12/1/2
+      type: 0
+    '2':
+      addr: 12/4/2
+      type: 2
+    '4':
+      addr: 12/2/2
+      type: 1
+    '5':
+      addr: 12/3/2
+      type: 1
+- aid: ac4
+  name: 空调4
+  type: ac
+  module: '258'
+  state_dp: '1'
+  temp_dp: '2'
+  temp_min: 16
+  temp_max: 32
+  knx:
+    '1':
+      addr: 12/1/3
+      type: 0
+    '2':
+      addr: 12/4/3
+      type: 2
+    '4':
+      addr: 12/2/3
+      type: 1
+    '5':
+      addr: 12/3/3
+      type: 1
+- aid: ac5
+  name: 空调5
+  type: ac
+  module: '259'
+  state_dp: '1'
+  temp_dp: '2'
+  temp_min: 16
+  temp_max: 32
+  knx:
+    '1':
+      addr: 12/1/4
+      type: 0
+    '2':
+      addr: 12/4/4
+      type: 2
+    '4':
+      addr: 12/2/4
+      type: 1
+    '5':
+      addr: 12/3/4
+      type: 1
+- aid: dinuan
+  name: 地暖
+  type: thermostat
+  module: '261'
+  state_dp: '1'
+  temp_dp: '32'
+  temp_min: 5
+  temp_max: 35
+  knx:
+    '1':
+      addr: 11/0/16
+      type: 0
+    '32':
+      addr: 11/0/18
+      type: 2
+- aid: xinfeng
+  name: 新风
+  type: freshair
+  module: '262'
+  state_dp: '39'
+  knx:
+    '39':
+      addr: 14/0/2
+      type: 0
+    '102':
+      addr: 14/1/2
+      type: 1
+- aid: light1
+  name: 示例灯
+  type: light
+  cid: a4c1380000000000
+  dp: '25'
+  state_dp: '25'

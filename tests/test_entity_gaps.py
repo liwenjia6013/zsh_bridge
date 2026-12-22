@@ -21,10 +21,10 @@ from custom_components.zsh_bridge.const import (
     TYPE_LABELS,
     device_transport,
 )
-from tests_ha.fakes import FakeGateway, FakeTuya
+from tests.fakes import FakeGateway, FakeTuya
 
 ROOT = Path(__file__).resolve().parents[1]
-RAW = yaml.safe_load((ROOT / "config" / "config.example.yaml").read_text())
+RAW = yaml.safe_load((ROOT / "docs" / "config.example.yaml").read_text())
 DEVICES, _W, _P = v.validate_devices(RAW["devices"])
 DATA = {
     "host": "192.168.1.2",

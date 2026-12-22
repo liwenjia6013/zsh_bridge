@@ -150,7 +150,7 @@ def test_docs_cover_migration_and_unverified_items():
                    "zhsh_", "retained", "回滚", "docker exec", "未验证",
                    "zsh_bridge_import.yaml", "8080"):
         assert needle in readme, needle
-    design = (ROOT / "docs" / "ha-design.md").read_text()
+    design = (ROOT / "docs" / "design.md").read_text()
     assert "未验证" in design
     # 118 条验收仍在文档里
     assert len(re.findall(r"^- \[ \] \*\*[A-Z]", design, re.M)) == 118

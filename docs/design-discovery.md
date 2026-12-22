@@ -1,7 +1,8 @@
 # zsh_bridge HA 集成 · 扫描网关 Zigbee 设备并批量添加灯 · 设计
 
 > 阶段 1 设计交付 · 2026-12-22 · 桥设（UI 设计）
-> 基线：`custom_components/zsh_bridge` @ `fd45768`（`docs/ha-design.md` 118 条验收）
+> 基线：`custom_components/zsh_bridge` @ `fd45768`（`docs/design.md` 118 条验收）
+> 仓库整理注（2026-12-22）：旧 standalone 包/旧测试已从仓库删除；本文中的旧路径是当时背景，当前结构见 README。
 > 本轮只写这一份文档：不改代码 / config / secrets，不 commit / push。阶段 2 由桥栈按本文实现。
 
 ---
@@ -25,7 +26,7 @@
 
 - 用户：「为什么只有一个灯，其他的灯呢，怎么能自动识别到所有灯」；确认方案后：「按建议做吧」。
 - 现在 entry 的 `options.devices` 只有从旧 config 导入的 **8 台**（6 climate + 1 fan + 1 light）；灯只有 1 条 `sfdd灯`（Tuya dp25）。
-- HA 集成的 Options **没有扫描功能**（`docs/ha-design.md` 早期把「扫描设备」写在了本轮范围外）。
+- HA 集成的 Options **没有扫描功能**（`docs/design.md` 早期把「扫描设备」写在了本轮范围外）。
 - 网关的 `subdev_query` 实测：15 个在线 Zigbee 节点，其中 7 个是继电器面板，共 **24 个 dp24–27 通道**，都不在设备表。
 - 已配置的 `sfdd灯` 的 cid（`a4c1389f8a38d578`）**不在 online 列表里**，但 `status` 能读到 dps（24 和 25），现在只配了 25 → 扫描要补查已配置 cid，并把 24 也列为未添加候选。
 - `subdev_query` 时好时坏（第一次「无响应」，第二次才 15 个）→ 扫描必须重试，**不能一次失败就当空结果**。
@@ -45,13 +46,13 @@
 - **不自动加**：不启动时自动加 24 个灯、无后台定时扫、无扫描缓存落盘、不「发现即添加」；每次都要用户勾选提交。
 - **不猜名字**：不按房间/网关节点名推断设备名；不自动映射 dp 语义（dp24–27 就是「继电器通道」这个事实，没有别的语义）。
 - 不改已有设备（aid / name / 映射 / 排列顺序）、不改轮询参数、不删除设备。
-- 不改旧 `zsh_bridge/` 包、不改旧 Web 控制台、不新增依赖、不引入 bemfa/paho、不加自定义 CSS/前端资源。
-- 不改 `docs/ha-design.md`（本文是增量规格；与它冲突的地方以本文为准，见 §10）。
+- 不改旧 standalone 代码（已从仓库删除）、不新增依赖、不加自定义 CSS/前端资源。
+- 不改 `docs/design.md`（本文是增量规格；与它冲突的地方以本文为准，见 §10）。
 
 ### 1.4 与既有设计的关系
 
-- `docs/ha-design.md` §1.2「扫描不在范围」、§14 待答里的「是否需要扫描」→ **由本文取代（仅限「扫描网关设备 + 批量添加灯」这一块）**。
-- `docs/ha-design.md` **D-01** 写「Options 首页菜单有 3 项 + 完成」→ 现在是 **4 项 + 完成**（新增「扫描网关设备」；由 **S-01** 取代）。
+- `docs/design.md` §1.2「扫描不在范围」、§14 待答里的「是否需要扫描」→ **由本文取代（仅限「扫描网关设备 + 批量添加灯」这一块）**。
+- `docs/design.md` **D-01** 写「Options 首页菜单有 3 项 + 完成」→ 现在是 **4 项 + 完成**（新增「扫描网关设备」；由 **S-01** 取代）。
 - 除 D-01 的菜单项数由 S-01 更新外，其余 117 条继续有效：`self.config_entry`、`OptionsFlowWithReload`、无 update listener、翻译走 `strings.json` + `translations/{zh-Hans,en}.json`、aid 创建后不可改、`unique_id = f"{entry.entry_id}_{aid}"`、同一 `DeviceInfo` 方案、无硬编码设计令牌。
 
 ---
@@ -497,17 +498,17 @@ while candidate.lower() in 已有 aid 小写集合 ∪ 本次已生成小写集�
 
 ---
 
-## 10. 对 `docs/ha-design.md` 的增量
+## 10. 对 `docs/design.md` 的增量
 
 - D-01 的「Options 首页菜单有 3 项 + 完成」→ **4 项 + 完成**（新增 `扫描网关设备`）。**本文 S-01 取代 D-01 的菜单项数**。
 - §1.2 / §14 的「扫描不在范围」→ 本文范围。
-- 除 D-01 菜单项数被 S-01 更新外，其余 117 条不变；`docs/ha-design.md` 本身本轮**不改**（等 Chief 决定是否回填，本文以增量规格生效）。
+- 除 D-01 菜单项数被 S-01 更新外，其余 117 条不变；`docs/design.md` 本身本轮**不改**（等 Chief 决定是否回填，本文以增量规格生效）。
 
 ---
 
 ## 11. 可判定验收清单
 
-> 编号 `S-01` 起；`grep -c '^- \[ \] \*\*S-' docs/ha-discovery.md` 可数。每条都能测（自动 / 静态审 / 手工）。
+> 编号 `S-01` 起；`grep -c '^- \[ \] \*\*S-' docs/design-discovery.md` 可数。每条都能测（自动 / 静态审 / 手工）。
 
 ### A. 入口、流程与文案（S-01 … S-15）
 
@@ -578,11 +579,11 @@ while candidate.lower() in 已有 aid 小写集合 ∪ 本次已生成小写集�
 - [ ] **S-56** 每次新扫都会重新判断已添加：添加 25 后重扫，`addable=0 / added=26`（原 1 + 新 25）→ `scan_all_added`。
 - [ ] **S-57** 固定文案（step 的 title/description、menu_options、data label、errors、progress）在 `strings.json` 与 `translations/zh-Hans.json`、`translations/en.json` 三处同 key（无缺失、占位符一致）；动态 issue 行 / cid 列表 / 计数走 `description_placeholders`。
 - [ ] **S-58** 只用 HA 原生组件（菜单 / progress / SelectSelector / BooleanSelector）；无自定义 CSS、无硬编码设计令牌、无前端 bundle。
-- [ ] **S-59** `docs/ha-design.md` 的 D-01 与「扫描不在范围」的口径由本文更新（S-01）；其它既有约束未被破坏。
+- [ ] **S-59** `docs/design.md` 的 D-01 与「扫描不在范围」的口径由本文更新（S-01）；其它既有约束未被破坏。
 
 ### 合计
 
-- 合计 **59 条**（A 15 + B 16 + C 15 + D 13）。核对：`grep -c '^- \[ \] \*\*S-' docs/ha-discovery.md` → `59`。
+- 合计 **59 条**（A 15 + B 16 + C 15 + D 13）。核对：`grep -c '^- \[ \] \*\*S-' docs/design-discovery.md` → `59`。
 - 关键 12 条（阶段验收优先抽查）：**S-01、S-02、S-18、S-19、S-21、S-25、S-28、S-32、S-38、S-39、S-49、S-52**。
 
 ---

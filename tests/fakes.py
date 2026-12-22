@@ -81,7 +81,7 @@ class FakeTuya:
         self.dps_by_cid = {
             k: dict(v) for k, v in FakeTuya.default_dps_by_cid.items()
         }
-        # --- docs/ha-discovery.md scan behaviour (fully controllable) ---
+        # --- docs/design-discovery.md scan behaviour (fully controllable) ---
         self.online_nodes: list[dict] = []
         self.online_calls = 0
         self.online_failures = 0       # first N calls fail, then success

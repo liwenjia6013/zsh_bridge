@@ -15,10 +15,10 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.zsh_bridge.const import DOMAIN
-from tests_ha.fakes import FakeGateway, FakeTuya
+from tests.fakes import FakeGateway, FakeTuya
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG_TEXT = (ROOT / "config" / "config.example.yaml").read_text()
+CONFIG_TEXT = (ROOT / "docs" / "config.example.yaml").read_text()
 
 DATA = {
     "host": "192.168.1.2",

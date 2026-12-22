@@ -449,7 +449,7 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
         self._draft_type: str | None = None
         self._pending_switch: dict | None = None
         self._pending_yaml: dict | None = None
-        # 扫描网关设备（docs/ha-discovery.md）
+        # 扫描网关设备（docs/design-discovery.md）
         self._scan_task = None
         self._scan_outcome = None
         self._scan_error: str | None = None
@@ -489,7 +489,7 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
         return self.async_create_entry(title="", data=self._options())
 
     # ------------------------------------------------------------------
-    # 扫描网关 Zigbee 设备（docs/ha-discovery.md）
+    # 扫描网关 Zigbee 设备（docs/design-discovery.md）
     # ------------------------------------------------------------------
     def _scan_runtime(self):
         return getattr(self.config_entry, "runtime_data", None)
@@ -571,7 +571,7 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
             runtime.scan_in_progress = False
 
     async def async_step_scan(self, user_input: dict | None = None) -> ConfigFlowResult:
-        """Options → 扫描网关设备（progress task + 重试；见 docs/ha-discovery.md）。"""
+        """Options → 扫描网关设备（progress task + 重试；见 docs/design-discovery.md）。"""
         runtime = self._scan_runtime()
         if runtime is None or getattr(runtime, "tuya", None) is None:
             return self.async_show_menu(step_id="scan_no_tuya", menu_options=["init"])
