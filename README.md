@@ -7,7 +7,7 @@ zsh_bridge 是一个 **Home Assistant 自定义集成**（HACS 可装，`custom_
 - Zigbee：网关 `:6668` Tuya LAN v3.5（`tinytuya` + 网关 localKey + `cid`）；每 `tuya_poll_interval`（默认 20s）`status_many`。
 - 映射：`ac` / `thermostat` → `climate`；`freshair` → `fan`；`light` → `light`；`curtain` → `cover`。
   按 `docs/config.example.yaml` 的 8 台设备 → 6 `climate` + 1 `fan` + 1 `light`；Options 里可继续加设备。
-- **不含** MQTT discovery / 云 MQTT / 独立 Web 控制台；旧 standalone 代码与文档已从仓库删除（需要时从 git 历史找回）。
+- **不含** MQTT discovery / 云 MQTT / 独立 Web 控制台。
 - 环境：Home Assistant **2026.8.3**（Docker 版，无 Add-on 商店）+ 已装 HACS。
 
 ## 安装
@@ -23,8 +23,7 @@ zsh_bridge 是一个 **Home Assistant 自定义集成**（HACS 可装，`custom_
 ### 手动安装
 
 把仓库里的 `custom_components/zsh_bridge/` 整个目录复制到 HA 的
-`/config/custom_components/zsh_bridge/`（Docker：`docker cp custom_components/zsh_bridge <ha容器>:/config/custom_components/zsh_bridge`），
-然后重启 HA。
+`/config/custom_components/zsh_bridge/`，然后重启 HA。
 
 **依赖**：`manifest.json` 精确 pin `tinytuya==1.22.0`，HA 会用 uv 自动安装（`requests` / PyYAML 是 HA
 核心自带，不列）。HA 需要能访问 PyPI；直连慢/不稳时在 HA 容器环境配
@@ -69,28 +68,6 @@ zsh_bridge 是一个 **Home Assistant 自定义集成**（HACS 可装，`custom_
 凭据修改走集成条目 `⋯` → **重新配置**（host 只读；要换网关地址：导出 YAML → 删除集成 → 新 host
 重新添加 → 导入）或 **重新验证**（只问密码）。
 
-## 从旧 zsh-bridge 迁移（避免同 localKey 双连）
-
-0. 备份旧 `config/config.yaml`、`config/secrets.env`（只读备份，不提交）。
-1. 按上面装好集成并重启 HA，**先不要创建 entry**。
-2. **停旧 zsh-bridge**（必须在创建 entry 前）：
-   - NAS（旧 compose 部署）：在旧部署目录 `docker compose stop zsh-bridge`
-     （mosquitto 只给旧桥做 discovery 时可一并停）。
-   - 本机旧容器：`docker stop zsh-bridge`；再 `docker update --restart=no zsh-bridge`，
-     确认 `docker ps | grep zsh-bridge` 无输出。
-3. 在 HA 添加集成 → **从现有 config.yaml 导入** → 粘贴旧 config.yaml → 填 `secrets.env` 里的凭据 → 确认。
-4. 验证：8 台设备 + hub、`climate`×6 / `fan`×1 / `light`×1；控制 1 台空调看报文，等 8s×7 module 一轮后看状态回读。
-5. 清旧 **MQTT discovery** 实体：设置 → 设备与服务 → MQTT → 设备 → 删旧的 `zhsh_*` 设备（8 台）；
-   若 MQTT 集成只被旧桥使用可移除/禁用。旧 `zhsh_*` 是 retained，只停旧桥不会自动消失。
-   **旧 bridge 的云 MQTT 入口随旧 bridge 一起停用。**
-6. 收尾：旧部署目录里禁用 zsh-bridge 服务（别删文件），旧镜像保留作回滚。旧 Web 8080 不再需要。
-
-**回滚**：HA 删除 zsh_bridge entry → 旧目录 `docker compose up -d zsh-bridge`（或 `docker start zsh-bridge`）
-→ 旧 8080 / MQTT discovery 恢复；旧 config 未改。回滚后不要再保留 HA 的 entry（会双连）。
-
-**网络**：HA Docker 必须能到网关 `80`（HTTP）与 `6668`（Tuya）。不通时检查：
-`docker exec -it <ha容器> sh -c 'nc -vz 192.168.1.2 6668'`（或 `wget -qO- http://192.168.1.2/`）——**待用户验证**。
-
 ## 文档
 
 | 文档 | 内容 |
@@ -100,12 +77,12 @@ zsh_bridge 是一个 **Home Assistant 自定义集成**（HACS 可装，`custom_
 | [`docs/design-scan2.md`](docs/design-scan2.md) | loadModules 补全扫描（8 灯 + 4 帘电机）设计：54 条 T 验收 |
 | [`docs/acceptance.md`](docs/acceptance.md) | HA 集成最终验收记录（历史，基线 `fd45768`） |
 | [`docs/acceptance-discovery.md`](docs/acceptance-discovery.md) | 扫描功能最终验收记录（历史，基线 `591723e`） |
-| [`docs/test-report.md`](docs/test-report.md) | 测试报告汇总（两阶段） |
+| [`docs/acceptance-scan2.md`](docs/acceptance-scan2.md) | loadModules 补全扫描最终验收记录（54 条 T） |
+| [`docs/test-report.md`](docs/test-report.md) | 前两阶段测试报告汇总 |
+| [`docs/test-report-scan2.md`](docs/test-report-scan2.md) | loadModules 补全扫描测试报告 |
 | [`docs/config.example.yaml`](docs/config.example.yaml) | 旧 `config.yaml` 导入用的精简样例 |
 
-> 说明：`design.md` / `design-discovery.md` / `acceptance*.md` 是 2026-12-22 的阶段设计与验收历史记录，
-> 文中提到的旧 standalone 路径（旧 `zsh_bridge/` 包、旧 Web 控制台与旧测试）已在仓库整理中删除。
-> 当前目录结构与使用方式以本 README 为准。
+> 说明：`design*.md` / `acceptance*.md` 是阶段设计与验收的历史记录，当前目录结构与使用方式以本 README 为准。
 
 ## 目录
 
@@ -122,7 +99,7 @@ zsh_bridge/                           # 仓库根（GitHub liwenjia6013/zsh_brid
 │   ├── strings.json
 │   └── translations/{en.json,zh-Hans.json}
 ├── docs/                             # design / acceptance / test-report / config.example.yaml
-└── tests/                            # pytest + HA hass fixture（117 项）
+└── tests/                            # pytest + HA hass fixture（149 项）
     ├── conftest.py  fakes.py  pytest.ini  README.md
     └── test_*.py
 ```
@@ -133,18 +110,20 @@ zsh_bridge/                           # 仓库根（GitHub liwenjia6013/zsh_brid
 # 依赖：/tmp/ha_test_venv（Python 3.14.2 + homeassistant 2026.8.3 +
 # pytest-homeassistant-custom-component 0.13.357 + pytest 9.0.3 + tinytuya==1.22.0）
 /tmp/ha_test_venv/bin/python -m pytest -q tests
-# 117 passed
+# 149 passed
 ```
 
-## 已知限制 / 未验证
+## 已验证 / 未验证
 
-- 真实 HACS 安装、真实 HA 2026.8.3 端到端；真实网关 `loadModules` / `queryKnx` / `subdev_query`
-  的返回形状、耗时；真实 6668 并发与 reload 时序；Docker HA 到网关 80 / 6668 的网络。
-- 真实前端：扫描 progress 对话框观感、25 个多选列表的滚动体验、真实 60 秒预算计时。
-- 扫描期间持 Tuya 本地锁使 20s 轮询被推迟（最多约 60 秒）的实际表现。
-- HA 内置 hassfest / HACS action 校验；本仓库只有本地静态断言与 hass fixture 测试。
-- `current_temperature` 无对应 DP，不伪造（保持 unknown）；DP 语义（模式/风档值）来自
-  `docs/config.example.yaml` 注释，真实设备回报未逐一验证。
-- 同一 `gateway.host` 只允许一个 entry；要换网关地址：导出 YAML → 删除集成 → 新 host 重新添加 → 导入。
+已在 HA 2026.8.3（Docker）+ HACS 实测：HACS 安装、Config Flow 导入 8 台设备、扫描 → 全选 → 45 实体
+（6 climate + 1 fan + 34 light + 4 cover），真实网关 `queryKnx` / `loadModules` / `subdev_query` 可读。
 
+仍未验证：
+
+- 真实前端：扫描 progress 对话框观感、多选列表滚动体验、真实 60 秒预算计时（测试用假时钟）。
+- 真实 6668 并发与 reload 时序；扫描期间 Tuya 本地锁使 20s 轮询被推迟（最多约 60 秒）的实际表现。
+- HA 内置 hassfest / HACS action 校验（本仓库只有本地 pytest + hass fixture）。
+- `current_temperature` 无对应 DP，保持 unknown；DP 语义（模式/风档值）来自 `docs/config.example.yaml` 注释。
+
+同一 `gateway.host` 只允许一个 entry；要换网关地址：导出 YAML → 删除集成 → 新 host 重新添加 → 导入。
 未验证项的完整清单见 `docs/design.md` §13 与 `docs/test-report.md`。
