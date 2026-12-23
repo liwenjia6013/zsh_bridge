@@ -132,7 +132,7 @@ def test_scan_translation_contract():
     assert zh["options"]["error"]["invalid_selection"]
     assert zh["options"]["error"]["stale_selection"]
     assert set(zh["options"]["step"]["init"]["menu_options"]) == {
-        "params", "devices", "scan", "yaml", "close"}
+        "params", "devices", "scan", "monitor", "yaml", "close"}
 
     def ph(text):
         return set(re.findall(r"\{(\w+)\}", text))
@@ -162,7 +162,7 @@ async def test_scan_menu_navigation_rescan_and_init(hass, fakes):
         fid, {"next_step_id": "init"}
     )
     assert r["type"] is FlowResultType.MENU and r["step_id"] == "init"
-    assert list(r["menu_options"]) == ["params", "devices", "scan", "yaml", "close"]
+    assert list(r["menu_options"]) == ["params", "devices", "scan", "monitor", "yaml", "close"]
 
     # init → scan → again scan_result
     r = await hass.config_entries.options.async_configure(

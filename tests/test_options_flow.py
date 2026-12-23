@@ -97,7 +97,7 @@ async def _open_options(hass, entry):
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "init"
-    assert set(result["menu_options"]) == {"params", "devices", "scan", "yaml", "close"}
+    assert set(result["menu_options"]) == {"params", "devices", "scan", "monitor", "yaml", "close"}
     return result["flow_id"]
 
 

@@ -109,6 +109,7 @@
           "params": "Poll intervals",
           "devices": "Devices",
           "scan": "Scan gateway devices",
+          "monitor": "Realtime monitor (press a switch to find the channel)",
           "yaml": "Import / export config.yaml",
           "close": "Done / cancel"
         }
@@ -245,6 +246,56 @@
         "menu_options": {
           "init": "Back to Options menu"
         }
+      },
+      "monitor": {
+        "title": "Realtime monitor: press a wall switch to find the channel",
+        "description": "Every second for 60 seconds this reads the gateway's {channels} known Zigbee channels:\n· Light channels: {light_channels} (dp24–27)\n· Curtain motors: {curtain_channels} (dp1)\n\nTap \"Start monitoring\", then press a wall switch (pressing it again to switch back is fine). After 60 seconds it lists the channels whose dp changed, old → new value, and the second it changed — for you to compare.\n\nRead-only: no device table or poll settings are changed. During the window Tuya polling / commands are delayed by up to about 60 seconds (KNX is unaffected).\nHA's progress dialog only shows fixed text (no live table); results are shown once after the 60 seconds.",
+        "menu_options": {
+          "monitor_start": "Start monitoring (60 seconds)",
+          "init": "Back to Options menu"
+        }
+      },
+      "monitor_start": {
+        "title": "Monitoring in realtime…",
+        "description": "Monitoring in realtime (~60 seconds)… Now press a wall switch, pressing it again to switch back is fine. In 60 seconds the channels that reacted are shown; closing this window cancels monitoring."
+      },
+      "monitor_result": {
+        "title": "Realtime monitor result",
+        "description": "{result}",
+        "menu_options": {
+          "monitor_again": "Monitor again (60 seconds)",
+          "init": "Back to Options menu"
+        }
+      },
+      "monitor_busy": {
+        "title": "A scan / monitor is already running",
+        "description": "Another scan or realtime monitor for this integration has not finished yet. Please wait for it to finish and try again.",
+        "menu_options": {
+          "monitor_start": "Start monitoring (60 seconds)",
+          "init": "Back to Options menu"
+        }
+      },
+      "monitor_no_tuya": {
+        "title": "No Zigbee gateway configured",
+        "description": "The integration has no Tuya LAN credentials (GW_DEV / localKey), so Zigbee channels cannot be read. Please use \"Reconfigure\" to add the Tuya credentials.",
+        "menu_options": {
+          "init": "Back to Options menu"
+        }
+      },
+      "monitor_no_channels": {
+        "title": "No channels to monitor",
+        "description": "The device table has no known Zigbee channels to monitor yet (light dp24–27 or curtain motor dp1). Use \"Scan gateway devices\" to add lights / curtains first.",
+        "menu_options": {
+          "init": "Back to Options menu"
+        }
+      },
+      "monitor_error": {
+        "title": "Realtime monitor failed",
+        "description": "Realtime monitoring did not get a usable reading: {error}. Please try again later.",
+        "menu_options": {
+          "monitor_again": "Monitor again (60 seconds)",
+          "init": "Back to Options menu"
+        }
       }
     },
     "error": {
@@ -277,7 +328,8 @@
       "stale_selection": "The device list just changed: some selected channels were already added. The selectable list has been refreshed; please confirm again."
     },
     "progress": {
-      "scanning": "Scanning the gateway's Zigbee sub-devices… Reading the loadModules Zigbee list (retrying on failure) and the online device list (retrying on failure), then reading dps per cid; up to about 60 seconds."
+      "scanning": "Scanning the gateway's Zigbee sub-devices… Reading the loadModules Zigbee list (retrying on failure) and the online device list (retrying on failure), then reading dps per cid; up to about 60 seconds.",
+      "monitoring": "Monitoring in realtime (~60 seconds)… Now press a wall switch, pressing it again to switch back is fine. In 60 seconds the channels that reacted are shown; closing this window cancels monitoring."
     }
   }
 }

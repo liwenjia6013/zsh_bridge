@@ -27,6 +27,7 @@ from homeassistant.helpers.selector import (
 )
 
 from . import discovery
+from . import monitor
 from . import validators as v
 from .const import (
     CONF_DEVICES,
@@ -453,6 +454,10 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
         self._scan_task = None
         self._scan_outcome = None
         self._scan_error: str | None = None
+        # 实时监测（docs/design-monitor.md）
+        self._monitor_task = None
+        self._monitor_outcome = None
+        self._monitor_error: str | None = None
 
     # ------------------------------------------------------------------
     # helpers
@@ -482,7 +487,7 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
     async def async_step_init(self, user_input: dict | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
             step_id="init",
-            menu_options=["params", "devices", "scan", "yaml", "close"],
+            menu_options=["params", "devices", "scan", "monitor", "yaml", "close"],
         )
 
     async def async_step_close(self, user_input: dict | None = None) -> ConfigFlowResult:
@@ -877,6 +882,174 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
                     "同一 cid 已被 %d 个 aid 使用，确认是否多回路。cid=%s", n, cid
                 )
         return self.async_create_entry(title="", data=options)
+
+    # ------------------------------------------------------------------
+    # 实时监测（docs/design-monitor.md）
+    # ------------------------------------------------------------------
+    def _monitor_channels(self):
+        return monitor.channels_from_devices(self._devices())
+
+    def _monitor_count_placeholders(self, channels) -> dict[str, str]:
+        return {
+            "channels": str(len(channels)),
+            "light_channels": str(sum(1 for c in channels if c.kind == "light")),
+            "curtain_channels": str(sum(1 for c in channels if c.kind == "curtain")),
+        }
+
+    async def async_step_monitor(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        """Describe the 60 s monitor: counts + how-to; no task started here."""
+        runtime = self._scan_runtime()
+        if runtime is None or getattr(runtime, "tuya", None) is None:
+            return self.async_show_menu(step_id="monitor_no_tuya", menu_options=["init"])
+        if getattr(runtime, "scan_in_progress", False):
+            return self.async_show_menu(
+                step_id="monitor_busy", menu_options=["monitor_start", "init"]
+            )
+        channels = self._monitor_channels()
+        if not channels:
+            return self.async_show_menu(
+                step_id="monitor_no_channels", menu_options=["init"]
+            )
+        return self.async_show_menu(
+            step_id="monitor",
+            menu_options=["monitor_start", "init"],
+            description_placeholders=self._monitor_count_placeholders(channels),
+        )
+
+    async def _async_run_monitor(self, runtime, devices: list[dict]) -> None:
+        try:
+            tuya_coord = getattr(runtime, "tuya_coord", None)
+            tuya_lock = (
+                getattr(tuya_coord, "_io_lock", None)
+                if tuya_coord is not None
+                else None
+            )
+            knx = getattr(runtime, "knx", None)
+            knx_lock = getattr(knx, "_io_lock", None) if knx is not None else None
+            self._monitor_outcome = await monitor.async_monitor(
+                self.hass,
+                runtime.tuya,
+                runtime.gateway,
+                devices,
+                tuya_lock=tuya_lock,
+                knx_lock=knx_lock,
+            )
+            self._monitor_error = None
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.exception("实时监测失败")
+            self._monitor_outcome = None
+            self._monitor_error = str(err) or "未知错误"
+        finally:
+            runtime.scan_in_progress = False
+
+    async def async_step_monitor_start(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        """Start (or resume) the 60 s monitor task + SHOW_PROGRESS."""
+        runtime = self._scan_runtime()
+        if runtime is None or getattr(runtime, "tuya", None) is None:
+            return self.async_show_menu(step_id="monitor_no_tuya", menu_options=["init"])
+
+        if self._monitor_task is None:
+            channels = self._monitor_channels()
+            if not channels:
+                return self.async_show_menu(
+                    step_id="monitor_no_channels", menu_options=["init"]
+                )
+            if getattr(runtime, "scan_in_progress", False):
+                return self.async_show_menu(
+                    step_id="monitor_busy", menu_options=["monitor_start", "init"]
+                )
+            runtime.scan_in_progress = True
+            self._monitor_outcome = None
+            self._monitor_error = None
+            snapshot = [dict(d) for d in (self._options().get(CONF_DEVICES) or [])]
+            self._monitor_task = self.hass.async_create_task(
+                self._async_run_monitor(runtime, snapshot)
+            )
+            return self.async_show_progress(
+                step_id="monitor_start",
+                progress_action="monitoring",
+                progress_task=self._monitor_task,
+            )
+
+        if not self._monitor_task.done():
+            return self.async_show_progress(
+                step_id="monitor_start",
+                progress_action="monitoring",
+                progress_task=self._monitor_task,
+            )
+
+        task = self._monitor_task
+        self._monitor_task = None
+        try:
+            task.result()
+        except Exception as err:  # noqa: BLE001 - cancelled / unexpected
+            self._monitor_outcome = None
+            self._monitor_error = str(err) or "未知错误"
+        return self.async_show_progress_done(next_step_id="monitor_result")
+
+    def _show_monitor_error(self, error_text: str) -> ConfigFlowResult:
+        return self.async_show_menu(
+            step_id="monitor_error",
+            menu_options=["monitor_again", "init"],
+            description_placeholders={"error": error_text or "未知错误"},
+        )
+
+    async def async_step_monitor_result(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        outcome = self._monitor_outcome
+        if outcome is None:
+            return self._show_monitor_error(self._monitor_error or "未知错误")
+        err = monitor.fatal_error(outcome)
+        if err:
+            self._monitor_error = err
+            return self._show_monitor_error(err)
+        return self.async_show_menu(
+            step_id="monitor_result",
+            menu_options=["monitor_again", "init"],
+            description_placeholders={"result": monitor.render_result(outcome)},
+        )
+
+    async def async_step_monitor_again(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        self._monitor_outcome = None
+        self._monitor_error = None
+        self._monitor_task = None
+        return await self.async_step_monitor_start()
+
+    async def async_step_monitor_error(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        err = self._monitor_error
+        if not err and self._monitor_outcome is not None:
+            err = monitor.fatal_error(self._monitor_outcome)
+        return self._show_monitor_error(err or "未知错误")
+
+    async def async_step_monitor_busy(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        return self.async_show_menu(
+            step_id="monitor_busy", menu_options=["monitor_start", "init"]
+        )
+
+    async def async_step_monitor_no_tuya(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        return self.async_show_menu(
+            step_id="monitor_no_tuya", menu_options=["init"]
+        )
+
+    async def async_step_monitor_no_channels(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        return self.async_show_menu(
+            step_id="monitor_no_channels", menu_options=["init"]
+        )
 
     # ------------------------------------------------------------------
     # 轮询参数

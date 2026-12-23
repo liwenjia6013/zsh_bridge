@@ -143,13 +143,15 @@ def test_translations_parity_and_no_missing_error_keys():
         assert val and val != key, key
 
 
-def test_docs_cover_migration_and_unverified_items():
+def test_docs_cover_install_options_and_unverified_items():
     readme = (ROOT / "README.md").read_text()
-    for needle in ("docker compose stop zsh-bridge", "docker stop zsh-bridge",
-                   "docker ps | grep zsh-bridge", "docker update --restart=no",
-                   "zhsh_", "retained", "回滚", "docker exec", "未验证",
-                   "zsh_bridge_import.yaml", "8080"):
+    for needle in ("HACS", "custom_components/zsh_bridge", "Options",
+                   "扫描网关设备", "未验证", "zsh_bridge_import.yaml"):
         assert needle in readme, needle
+    # 旧 standalone / Docker / 巴法云时代的指令已清出 README
+    for gone in ("docker compose stop zsh-bridge", "docker stop zsh-bridge",
+                 "zhsh_", "8080", "paho"):
+        assert gone not in readme, gone
     design = (ROOT / "docs" / "design.md").read_text()
     assert "未验证" in design
     # 118 条验收仍在文档里

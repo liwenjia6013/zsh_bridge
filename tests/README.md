@@ -8,9 +8,10 @@ pytest 9.0.3 · habluetooth 6.26.5；`tinytuya==1.22.0`）
 
 ```bash
 /tmp/ha_test_venv/bin/python -m pytest -q tests
-# 最终：149 passed（T-19 缺陷已修）
-# 阶段 3 补测时：1 failed, 148 passed（T-19 缺陷留证）
-# 桥栈阶段 2 自测时：132 passed
+# 最终：185 passed（U-46 缺陷已修）
+# 阶段 3 桥测补测时：1 failed, 184 passed（U-46 留证）
+# 桥栈阶段 2 自测时：167 passed（149 + 实时监测 18）
+# 上一轮末：149 passed（T-19 缺陷已修）
 ```
 
 `tests/pytest.ini` 设 `asyncio_mode = auto`；`conftest.py` 把仓库根加入 `sys.path`、
@@ -24,7 +25,7 @@ pytest 9.0.3 · habluetooth 6.26.5；`tinytuya==1.22.0`）
 | `test_validators.py` | config.example 8 台设备规范化；`parse_import_yaml`（正常 / invalid_yaml / invalid_import / invalid_devices / 忽略 mqtt+web）；导出→导入往返；KNX YAML 往返 + 非法 addr/type/DP/重复 DP；轮询边界 2–3600；host 校验；state_dp/temp 校验；同 cid warning 不阻断 |
 | `test_config_flow.py` | user 菜单；手动 flow 全程（invalid_host 不发请求 / cannot_connect / invalid_auth / tuya 缺字段 / confirm / create_entry）；同 host abort already_configured；粘贴导入（摘要、host 预填、8 devices/8/20、无 bemfa 字段）；三类导入错误保输入；读 `/config/zsh_bridge_import.yaml`；reconfigure（host 只读占位、错误不写入、成功更新 data 保留 options）；reauth 只问密码；所有用到的 error key 在 zh/en 翻译中存在 |
 | `test_setup_entities.py` | 8 台设备 setup：6 climate / 1 fan / 1 light；device registry 9 条（8 + hub）via_device；unique_id；首次刷新只查 module 255；ac1 状态来自 dp；`climate.set_temperature` → `controlKnx(12/4/0,2,27)`；set_hvac_mode / set_fan_mode / 越界温度不请求；6 次 refresh 轮完 7 个 module 再回 255；fan preset → dp102；dinuan；light → set_dp `25`；unload 关 session；UpdateFailed → unavailable → 恢复；首次刷新失败 → SETUP_RETRY（ConfigEntryNotReady）；只有 Tuya 设备时无 KNX coordinator；cover open/close/stop + device_class；auth 失败触发 reauth flow；写命令失败抛 HomeAssistantError 不改状态 |
-| `test_options_flow.py` | init 菜单 5 项（含 scan）；params 校验 + 保存后 reload 生效（间隔 11/25）；设备表选择器 + 新增 Tuya 设备（重复 aid / 坏 dp 报错 → 成功 → reload → 新实体）；编辑 ac1（坏 addr / state_dp 不在映射报错 → 改名成功）；删除设备确认 → 实体从注册表消失；YAML 导出（无凭据、字段只 devices+2 参数）→ 改轮询导入 → 摘要 → 确认；非法 YAML 留表单；切换传输确认（取消 / 确认后清空旧侧字段再填 KNX）；close 不改 options |
+| `test_options_flow.py` | init 菜单 6 项（含 scan / monitor）；params 校验 + 保存后 reload 生效（间隔 11/25）；设备表选择器 + 新增 Tuya 设备（重复 aid / 坏 dp 报错 → 成功 → reload → 新实体）；编辑 ac1（坏 addr / state_dp 不在映射报错 → 改名成功）；删除设备确认 → 实体从注册表消失；YAML 导出（无凭据、字段只 devices+2 参数）→ 改轮询导入 → 摘要 → 确认；非法 YAML 留表单；切换传输确认（取消 / 确认后清空旧侧字段再填 KNX）；close 不改 options |
 
 ## 未覆盖（如实）
 
@@ -118,3 +119,36 @@ T 文档计数静态断言。
 **结果**：新增 17 项 → 16 passed / **1 failed**（`test_deadline_exhausted_stops_new_source_attempts`，
 T-19 缺陷留证：60 秒预算到点后仍调 `scan_status`）。全量 `1 failed, 148 passed in 10.38s`；**T-19 修后复验 149 passed**。
 报告：`docs/test-report-scan2.md`。桥测只改 `tests/` 与报告；未改产品代码、未 commit/push。
+
+
+## Options「实时监测」按开关找通道（docs/design-monitor.md）
+
+新增 `tests/test_monitor_flow.py`（18 项）：
+- 38 通道 = 34 light dp24–27 + 4 curtain dp1（14 cid）；排除 KNX / 其它 dp / curtain dp2–3；`(kind,cid,dp)` 去重；
+  light truthy → 开/关、curtain 小写；
+- 假时钟 60 秒窗口：60 轮、每轮 1 次 `scan_status(14 cid, deadline)`、基线不算变化、开→关→开 2 条事件、
+  t_s 正确、`rounds_ok{partial,failed,total}`、缺失 key 不当作「关」、部分轮询失败 issue；
+- 全失败 → `基线读取失败`、只有基线 → `只拿到基线`；loadModules 失败不阻断且只调 1 次（回退设备名 + issue）；
+  慢轮询仍停在 deadline；结果按 cid 最早变化排序；25 通道 → 20 上限、8 事件 → 6 上限；
+- OptionsFlow：init 菜单（monitor 在 scan 之后）→ monitor 说明（38/34/4）→ `monitor_start` SHOW_PROGRESS
+  `monitoring` → `monitor_result` → `monitor_again` / `init`；`monitor_busy` / `monitor_no_tuya` /
+  `monitor_no_channels` / `monitor_error`；只读 deep-equal；tuya/knx lock 透传；cancel 复位 flag 并释放锁；
+- 三份翻译同 key/占位符，progress/menus/说明/结果文案。
+
+**结果**：`/tmp/ha_test_venv/bin/python -m pytest -q tests` → **167 passed in 11.52s**。
+
+
+## 桥测独立补测·实时监测（阶段 3，18 项）
+
+新增 `tests/test_monitor_gaps.py`（18 项），补 `docs/design-monitor.md` 64 条 U 缺口：
+state_dp 优先/去重/45→38 唯一 key；帘 dp1 `open→close→stop` 事件与组标题（`开合帘电机 cid · curtain`）、
+其它 dps / AC cid 忽略；None 跳过不当关、True 与 1 不算变化；late baseline 与 unread_channels issue；
+组序并列按 cid、组内 dp 数值升序、行字段；慢轮 2.5s → 18 轮 / sleep=1.0 不补打；scan_status 抛异常记 failed；
+2 轮有效 + 58 轮全失败（**U-46 缺陷**）；深只读（options/data/实体+设备注册表/states/coordinator data/poll_index）；
+整窗 tuya_coord._io_lock 阻塞 waiter、实体不 unavailable、结束后轮询恢复；knx_lock 包 loadModules + executor 线程；
+其它 flow 的 scan_busy/monitor_busy 与同 flow 同 task；no_tuya/no_channels 不 loadModules/scan；
+flow 只有基线 → monitor_error；改名后设备名+aid；静态（无 HTTP/WS/CSS、manifest、64/59/54 计数、未验证）。
+
+**结果**：新增 18 项 → 17 passed / **1 failed**（`test_monitor_partial_failed_rounds_after_valid_must_issue`，
+U-46 缺陷留证）。全量 `1 failed, 184 passed in 12.56s`；**U-46 修后复验 185 passed**。报告：`docs/test-report-monitor.md`。
+桥测只改 `tests/` 与报告；未改产品代码、未 commit/push。

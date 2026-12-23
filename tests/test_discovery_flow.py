@@ -149,7 +149,7 @@ async def test_real_data_scan_select_all_add_and_reload(hass, fakes):
 
     # init menu now has scan as the 3rd item
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert list(result["menu_options"]) == ["params", "devices", "scan", "yaml", "close"]
+    assert list(result["menu_options"]) == ["params", "devices", "scan", "monitor", "yaml", "close"]
     fid = result["flow_id"]
 
     result = await hass.config_entries.options.async_configure(

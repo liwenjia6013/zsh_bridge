@@ -109,6 +109,7 @@
           "params": "轮询参数",
           "devices": "设备表",
           "scan": "扫描网关设备",
+          "monitor": "实时监测（按开关找通道）",
           "yaml": "从 config.yaml 导入 / 导出",
           "close": "完成 / 取消"
         }
@@ -245,6 +246,56 @@
         "menu_options": {
           "init": "返回 Options 菜单"
         }
+      },
+      "monitor": {
+        "title": "实时监测：按墙开关找通道",
+        "description": "60 秒内每秒读一次网关 Zigbee 的 {channels} 个已知通道：\n· 灯通道 {light_channels} 个：dp24–27\n· 开合帘电机 {curtain_channels} 个：dp1\n\n点「开始监测」后，去按墙上的开关（按一下再按回来也可以）。60 秒后自动给结果：哪个通道的 dp 有变化、旧值→新值、第几秒变的，都会列出来，你自己比对。\n\n只读：不改设备表、不改轮询参数。监测期间 Tuya 轮询 / 控制会被推迟最多约 60 秒（KNX 不受影响）。\nHA 的进度框只显示固定文字，不会逐秒刷表；结果在 60 秒结束后一次显示。",
+        "menu_options": {
+          "monitor_start": "开始监测（60 秒）",
+          "init": "返回 Options 菜单"
+        }
+      },
+      "monitor_start": {
+        "title": "正在实时监测…",
+        "description": "正在实时监测（约 60 秒）… 现在去按墙上的开关，按一下再按回来也可以。60 秒后自动显示有反应的通道；关闭本窗口会取消监测。"
+      },
+      "monitor_result": {
+        "title": "实时监测结果",
+        "description": "{result}",
+        "menu_options": {
+          "monitor_again": "再监测一次（60 秒）",
+          "init": "返回 Options 菜单"
+        }
+      },
+      "monitor_busy": {
+        "title": "已有扫描 / 监测在进行中",
+        "description": "同一集成的另一个扫描或实时监测还没结束，请等它完成后再试。",
+        "menu_options": {
+          "monitor_start": "开始监测（60 秒）",
+          "init": "返回 Options 菜单"
+        }
+      },
+      "monitor_no_tuya": {
+        "title": "未配置 Zigbee 网关",
+        "description": "集成没有 Tuya 局域网凭据（GW_DEV / localKey），无法读取 Zigbee 通道。请先到「重新配置」补齐 Tuya 项。",
+        "menu_options": {
+          "init": "返回 Options 菜单"
+        }
+      },
+      "monitor_no_channels": {
+        "title": "没有可监测的通道",
+        "description": "设备表里还没有可监测的 Zigbee 通道（灯 dp24–27 或开合帘电机 dp1）。请先到「扫描网关设备」添加灯 / 帘。",
+        "menu_options": {
+          "init": "返回 Options 菜单"
+        }
+      },
+      "monitor_error": {
+        "title": "实时监测失败",
+        "description": "实时监测没有拿到可用的读数：{error}。请稍后重试。",
+        "menu_options": {
+          "monitor_again": "再监测一次（60 秒）",
+          "init": "返回 Options 菜单"
+        }
       }
     },
     "error": {
@@ -277,7 +328,8 @@
       "stale_selection": "设备表刚刚变化：所选的通道里有的已被添加，已刷新可选列表，请重新确认。"
     },
     "progress": {
-      "scanning": "正在扫描网关的 Zigbee 子设备… 读取 loadModules 的 Zigbee 名单（失败会重试）与在线设备列表（失败会重试），再逐个 cid 读 dps，最多约 60 秒。"
+      "scanning": "正在扫描网关的 Zigbee 子设备… 读取 loadModules 的 Zigbee 名单（失败会重试）与在线设备列表（失败会重试），再逐个 cid 读 dps，最多约 60 秒。",
+      "monitoring": "正在实时监测（约 60 秒）… 现在去按墙上的开关，按一下再按回来也可以。60 秒后自动显示有反应的通道；关闭本窗口会取消监测。"
     }
   }
 }

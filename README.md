@@ -63,7 +63,15 @@ zsh_bridge 是一个 **Home Assistant 自定义集成**（HACS 可装，`custom_
      （label = `{type 短名} {cid} · dp{n}` / `{type 短名} {cid}`）。
    - 不改已有设备与轮询参数；同一 `(cid, dp)` / 同一 cid 的 curtain 不会重复添加。
    - 扫描期间持 Tuya 本地锁，Tuya 轮询最多被推迟约 60 秒（KNX 不受影响）；没配 Tuya 凭据时会提示先「重新配置」。
-4. **从 config.yaml 导入 / 导出**：先摘要后确认（整体替换）；导出 YAML 只含 `devices` + 2 个轮询参数，不含凭据。
+4. **实时监测（按开关找通道）**：用户按墙开关，60 秒内每秒读一次 38 个已知 Zigbee 通道
+   （当前设备表里的 34 个 light dp24–27 + 4 个 curtain dp1；14 个 cid）。基线 = 每通道第一笔有效读数，
+   逐轮比较后列出有变化的 `cid · dp`、旧值→新值（灯 开/关，帘 open/close/stop）、`T+Ns`、次数与当前设备名；
+   结果 60 秒结束后一次显示（HA 进度框只有固定文案，不逐秒刷表）。
+   - 只读：不改设备表 / 轮询参数；整段窗口持 Tuya 本地锁，Tuya 20s 轮询/控制最多被推迟约 60 秒（KNX 不受影响）。
+   - 类型 label 只调 1 次 `loadModules`（不重试）取，失败回退当前设备名并在结果里给 issue；不猜房间。
+   - 另有 `monitor_busy` / `monitor_no_tuya` / `monitor_no_channels` / `monitor_error` 状态；
+     缺值不当「关」，部分轮询失败给 issue，`monitor_again` 再测 60 秒。
+5. **从 config.yaml 导入 / 导出**：先摘要后确认（整体替换）；导出 YAML 只含 `devices` + 2 个轮询参数，不含凭据。
 
 凭据修改走集成条目 `⋯` → **重新配置**（host 只读；要换网关地址：导出 YAML → 删除集成 → 新 host
 重新添加 → 导入）或 **重新验证**（只问密码）。
@@ -75,6 +83,7 @@ zsh_bridge 是一个 **Home Assistant 自定义集成**（HACS 可装，`custom_
 | [`docs/design.md`](docs/design.md) | HA 集成设计：Config Flow / Options / 实体映射 / coordinator / 118 条验收 |
 | [`docs/design-discovery.md`](docs/design-discovery.md) | 扫描网关设备 + 批量添加灯设计：59 条验收 |
 | [`docs/design-scan2.md`](docs/design-scan2.md) | loadModules 补全扫描（8 灯 + 4 帘电机）设计：54 条 T 验收 |
+| [`docs/design-monitor.md`](docs/design-monitor.md) | Options「实时监测」按开关找通道设计：64 条 U 验收 |
 | [`docs/acceptance.md`](docs/acceptance.md) | HA 集成最终验收记录（历史，基线 `fd45768`） |
 | [`docs/acceptance-discovery.md`](docs/acceptance-discovery.md) | 扫描功能最终验收记录（历史，基线 `591723e`） |
 | [`docs/acceptance-scan2.md`](docs/acceptance-scan2.md) | loadModules 补全扫描最终验收记录（54 条 T） |
@@ -92,14 +101,14 @@ zsh_bridge/                           # 仓库根（GitHub liwenjia6013/zsh_brid
 ├── hacs.json                         # HACS 元数据
 ├── custom_components/zsh_bridge/     # HA 自定义集成本体
 │   ├── manifest.json  const.py  __init__.py
-│   ├── config_flow.py                # Config Flow / Options Flow（含扫描）
-│   ├── coordinator.py  entity.py  discovery.py
+│   ├── config_flow.py                # Config Flow / Options Flow（含扫描 / 实时监测）
+│   ├── coordinator.py  entity.py  discovery.py  monitor.py
 │   ├── climate.py  fan.py  light.py  cover.py
 │   ├── gateway.py  tuya_local.py  validators.py
 │   ├── strings.json
 │   └── translations/{en.json,zh-Hans.json}
 ├── docs/                             # design / acceptance / test-report / config.example.yaml
-└── tests/                            # pytest + HA hass fixture（149 项）
+└── tests/                            # pytest + HA hass fixture（185 项）
     ├── conftest.py  fakes.py  pytest.ini  README.md
     └── test_*.py
 ```
@@ -110,7 +119,7 @@ zsh_bridge/                           # 仓库根（GitHub liwenjia6013/zsh_brid
 # 依赖：/tmp/ha_test_venv（Python 3.14.2 + homeassistant 2026.8.3 +
 # pytest-homeassistant-custom-component 0.13.357 + pytest 9.0.3 + tinytuya==1.22.0）
 /tmp/ha_test_venv/bin/python -m pytest -q tests
-# 149 passed
+# 185 passed
 ```
 
 ## 已验证
@@ -129,6 +138,9 @@ zsh_bridge/                           # 仓库根（GitHub liwenjia6013/zsh_brid
 - 浏览器里看：扫描 progress 对话框观感、多选列表滚动体验（流程通过 HA REST 跑通，没在浏览器点 UI）。
 - 60 秒预算真的到点：单测用假时钟覆盖了这条路径；真机扫描约 30s 正常结束。
 - 6668 并发 / reload 时序压力；扫描期间 Tuya 本地锁把 20s 轮询推迟的实际表现。
+- 实时监测真机 60 秒窗口：每秒 1 轮的实际轮数/抖动、按墙开关后的真实变化、4 个帘 dp1 是否随开关变、
+  `tuya_coord._io_lock` 整窗独占期间 20s 轮询/控制被推迟的实际表现（目前只有假时钟 / fake 测试）。
+- 实时监测的 progress 60 秒观感与长结果文本（最多 20 通道 × 6 事件）的前端排版。
 - HA 内置 hassfest / HACS action 校验（只有本地 pytest + hass fixture、HA API 流程）。
 - DP 语义（模式/风档值）来自 config 注释；`current_temperature` 无对应 DP，按设计保持 unknown（不是未验证）。
 

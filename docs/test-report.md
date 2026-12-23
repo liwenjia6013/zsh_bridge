@@ -1,5 +1,7 @@
 # zsh_bridge · HA 集成测试报告（阶段汇总）
 
+> 2026-12-23 追加：Options「实时监测」（`docs/design-monitor.md`，64 条 U）新增 `monitor.py` + `tests/test_monitor_flow.py` 18 项与 `tests/test_monitor_gaps.py` 18 项；`pytest -q tests` → 185 passed。
+
 > 2026-12-22 追加：`loadModules` 补全扫描（scan2）的 15 项自测见 `tests/test_discovery2_flow.py`；当前 `pytest -q tests` → 149 passed。
 
 > 2026-12-22 · 桥测 · 两份阶段报告合并；仓库整理后测试目录统一为 `tests/`（117 项）。
