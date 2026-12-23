@@ -113,17 +113,24 @@ zsh_bridge/                           # 仓库根（GitHub liwenjia6013/zsh_brid
 # 149 passed
 ```
 
-## 已验证 / 未验证
+## 已验证
 
-已在 HA 2026.8.3（Docker）+ HACS 实测：HACS 安装、Config Flow 导入 8 台设备、扫描 → 全选 → 45 实体
-（6 climate + 1 fan + 34 light + 4 cover），真实网关 `queryKnx` / `loadModules` / `subdev_query` 可读。
+在 HA 2026.8.3（Docker）+ HACS 实测：
 
-仍未验证：
+- HACS 安装/更新自定义仓库；重启 HA 后集成 loaded；
+- Config Flow 粘贴旧 config.yaml 导入 8 台设备；Options 参数 / 设备表 / 导入导出；
+- Options → 扫描网关设备（loadModules ∪ subdev online ∪ 已配置 cid）→ 12 候选 → 全选 → 45 实体
+  （6 climate + 1 fan + 34 light + 4 cover）；
+- 真实网关 `queryKnx` / `loadModules` / `subdev_query` 与 Tuya 6668 状态读取；HA 服务 `climate.set_temperature` 控制成功；
+- Options 保存后自动 reload。
 
-- 真实前端：扫描 progress 对话框观感、多选列表滚动体验、真实 60 秒预算计时（测试用假时钟）。
-- 真实 6668 并发与 reload 时序；扫描期间 Tuya 本地锁使 20s 轮询被推迟（最多约 60 秒）的实际表现。
-- HA 内置 hassfest / HACS action 校验（本仓库只有本地 pytest + hass fixture）。
-- `current_temperature` 无对应 DP，保持 unknown；DP 语义（模式/风档值）来自 `docs/config.example.yaml` 注释。
+## 仍未验证
+
+- 浏览器里看：扫描 progress 对话框观感、多选列表滚动体验（流程通过 HA REST 跑通，没在浏览器点 UI）。
+- 60 秒预算真的到点：单测用假时钟覆盖了这条路径；真机扫描约 30s 正常结束。
+- 6668 并发 / reload 时序压力；扫描期间 Tuya 本地锁把 20s 轮询推迟的实际表现。
+- HA 内置 hassfest / HACS action 校验（只有本地 pytest + hass fixture、HA API 流程）。
+- DP 语义（模式/风档值）来自 config 注释；`current_temperature` 无对应 DP，按设计保持 unknown（不是未验证）。
 
 同一 `gateway.host` 只允许一个 entry；要换网关地址：导出 YAML → 删除集成 → 新 host 重新添加 → 导入。
 未验证项的完整清单见 `docs/design.md` §13 与 `docs/test-report.md`。
