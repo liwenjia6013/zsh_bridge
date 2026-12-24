@@ -126,14 +126,18 @@ async def _setup_monitor_entry(hass, fakes, entry_id="monitor1"):
     return entry
 
 
-async def _monitor_to_result(hass, entry):
+async def _monitor_to_result(hass, entry, duration="20"):
     fid = await _options_init(hass, entry)
     r = await hass.config_entries.options.async_configure(
         fid, {"next_step_id": "monitor"}
     )
     assert r["type"] is FlowResultType.MENU and r["step_id"] == "monitor"
     r = await hass.config_entries.options.async_configure(
-        fid, {"next_step_id": "monitor_start"}
+        fid, {"next_step_id": "monitor_duration"}
+    )
+    assert r["type"] is FlowResultType.FORM and r["step_id"] == "monitor_duration"
+    r = await hass.config_entries.options.async_configure(
+        fid, {"duration": duration}
     )
     assert r["type"] is FlowResultType.SHOW_PROGRESS
     assert r["step_id"] == "monitor_start"
@@ -219,13 +223,17 @@ async def test_monitor_happy_path_records_changes_and_read_only(hass, fakes, mon
     )
 
     assert len(out.channels) == 38
-    assert out.rounds_total == 60 and out.rounds_ok == 60
+    # 默认窗口 20s；最后一次变化在 T+4 → 3s 静默后 T+7 提前结束
+    assert out.window_s == 20 and out.quiet_s == 3.0
+    assert out.stop_reason == "changed" and out.early_stopped is True
+    assert out.rounds_total == 7 and out.rounds_ok == 7
     assert out.rounds_partial == 0 and out.rounds_failed == 0
-    assert len(tuya.scan_status_calls) == 60
+    assert len(tuya.scan_status_calls) == 7
     # 每轮只 1 次 scan_status（14 cid 一次读），同一窗口 deadline
     assert all(len(c["cids"]) == 14 for c in tuya.scan_status_calls)
     assert {c["deadline"] for c in tuya.scan_status_calls} == {out.deadline}
-    assert out.deadline == out.started_at + monitor.MONITOR_WINDOW_S
+    assert out.deadline == out.started_at + out.window_s
+    assert out.duration_s == 7.0
     assert gw.load_modules_calls == 1
     assert tuya.online_calls == 0  # 不调 subdev_query
     # 只读：不写 dp / 不问 KNX 状态 / 不改 options
@@ -259,8 +267,12 @@ async def test_monitor_happy_path_records_changes_and_read_only(hass, fakes, mon
     assert "四路复合开关 a4c138af97774bfb · light" in text
     assert "开→关 @T+3s" in text
     assert "｜2 次｜首次 T+1s｜设备：" in text
-    assert "有效轮询 60 / 60 轮" in text
-    assert "60 秒 · 38 通道" in text
+    assert "有效轮询 7 / 7 轮" in text
+    assert (
+        "实时监测结果 · 计划 20 秒 · 实际 7.0 秒 · "
+        "提前结束（变化后 3 秒无新变化） · 38 通道"
+    ) in text
+    assert "60 秒" not in text and "60 轮" not in text
 
 
 async def test_monitor_missing_value_is_not_off_and_marks_partial(hass, fakes, monkeypatch):
@@ -284,7 +296,8 @@ async def test_monitor_missing_value_is_not_off_and_marks_partial(hass, fakes, m
     out = await monitor.async_monitor(hass, tuya, rt.gateway, devices_45())
 
     assert out.rounds_partial == 1
-    assert out.rounds_ok == 60 and out.rounds_failed == 0
+    assert out.rounds_ok == 5 and out.rounds_failed == 0
+    assert out.stop_reason == "changed"
     assert any("部分轮询失败" in i for i in out.issues)
     assert cid in " ".join(out.issues)
     ch = [c for c in out.changed if c.cid == cid and c.dp == "24"][0]
@@ -302,7 +315,8 @@ async def test_monitor_all_failed_gives_baseline_error(hass, fakes, monkeypatch)
     rt.tuya.scan_fail_all = True
 
     out = await monitor.async_monitor(hass, rt.tuya, rt.gateway, devices_45())
-    assert out.rounds_ok == 0 and out.rounds_failed == 60
+    assert out.rounds_ok == 0 and out.rounds_failed == 20
+    assert out.stop_reason == "duration"
     assert out.all_failed is True
     assert out.changed == [] and len(out.unread_channels) == 38
     assert "基线读取失败" in monitor.fatal_error(out)
@@ -326,7 +340,7 @@ async def test_monitor_baseline_only_then_all_failed(hass, fakes, monkeypatch):
 
     tuya.scan_status = scan
     out = await monitor.async_monitor(hass, tuya, rt.gateway, devices_45())
-    assert out.rounds_ok == 1 and out.rounds_failed == 59
+    assert out.rounds_ok == 1 and out.rounds_failed == 19
     assert "只拿到基线" in monitor.fatal_error(out)
     assert "dps 读取失败" in monitor.fatal_error(out)
 
@@ -366,14 +380,15 @@ async def test_monitor_slow_rounds_still_stop_at_deadline(hass, fakes, monkeypat
 
     tuya.scan_status = slow_scan
     out = await monitor.async_monitor(hass, tuya, rt.gateway, devices_45())
-    assert out.rounds_total < 60
+    assert out.window_s == 20 and out.rounds_total < 60
     assert out.rounds_total == len(tuya.scan_status_calls)
     assert clock.t >= out.deadline
     assert all(c["deadline"] == out.deadline for c in tuya.scan_status_calls)
     assert max(sleeps) <= 1.0
     assert out.rounds_total == out.rounds_ok
+    assert out.stop_reason == "duration"
     # never started a call after the deadline had passed
-    assert out.started_at + monitor.MONITOR_WINDOW_S == out.deadline
+    assert out.started_at + out.window_s == out.deadline
 
 
 # ---------------------------------------------------------------------------
@@ -450,16 +465,34 @@ async def test_flow_monitor_menu_to_result_and_again(hass, fakes, monkeypatch):
         fid, {"next_step_id": "monitor"}
     )
     assert r["type"] is FlowResultType.MENU and r["step_id"] == "monitor"
-    assert list(r["menu_options"]) == ["monitor_start", "init"]
+    assert list(r["menu_options"]) == ["monitor_duration", "init"]
     ph = r["description_placeholders"]
     assert ph == {"channels": "38", "light_channels": "34", "curtain_channels": "4"}
 
+    # monitor 说明 → 时长表单（默认 20）→ 提交后才起 task
     r = await hass.config_entries.options.async_configure(
-        fid, {"next_step_id": "monitor_start"}
+        fid, {"next_step_id": "monitor_duration"}
+    )
+    assert r["type"] is FlowResultType.FORM
+    assert r["step_id"] == "monitor_duration"
+    fields = r["data_schema"].schema
+    key = next(k for k in fields if getattr(k, "schema", None) == "duration")
+    assert key.default() == "20"
+    sel = fields[key]
+    assert sel.selector_type == "select"
+    assert sel.config["mode"] == "dropdown"
+    assert [(o["value"], o["label"]) for o in sel.config["options"]] == [
+        ("10", "10 秒"), ("20", "20 秒"), ("30", "30 秒"), ("60", "60 秒")
+    ]
+    assert rt.tuya.scan_status_calls == []  # 还没开始
+
+    r = await hass.config_entries.options.async_configure(
+        fid, {"duration": "20"}
     )
     assert r["type"] is FlowResultType.SHOW_PROGRESS
     assert r["step_id"] == "monitor_start"
     assert r["progress_action"] == "monitoring"
+    assert r["description_placeholders"]["window_s"] == "20"
     task1 = hass.config_entries.options._progress[fid].async_get_progress_task()
     assert task1 is not None and not task1.done()
     assert rt.scan_in_progress is True
@@ -469,16 +502,27 @@ async def test_flow_monitor_menu_to_result_and_again(hass, fakes, monkeypatch):
     assert r["step_id"] == "monitor_result"
     assert list(r["menu_options"]) == ["monitor_again", "init"]
     text = r["description_placeholders"]["result"]
-    assert "实时监测结果 · 60 秒 · 38 通道" in text
+    assert (
+        "实时监测结果 · 计划 20 秒 · 实际 20.0 秒 · 到时结束 · 38 通道 · "
+        "有效轮询 20 / 20 轮"
+    ) in text
     assert "没有检测到变化" in text
-    assert "有效轮询 60 / 60 轮" in text
+    assert "60 秒" not in text and "60 轮" not in text
     assert rt.scan_in_progress is False
     assert dict(entry.options) == before
-    assert rt.tuya.scan_status_calls and len(rt.tuya.scan_status_calls) == 60
+    assert rt.tuya.scan_status_calls and len(rt.tuya.scan_status_calls) == 20
 
-    # monitor_again → a new 60s window (new task), old outcome cleared
+    # monitor_again → 回时长表单（回填上次 20），不直接开始
     r = await hass.config_entries.options.async_configure(
         fid, {"next_step_id": "monitor_again"}
+    )
+    assert r["type"] is FlowResultType.FORM
+    assert r["step_id"] == "monitor_duration"
+    fields = r["data_schema"].schema
+    key = next(k for k in fields if getattr(k, "schema", None) == "duration")
+    assert key.default() == "20"
+    r = await hass.config_entries.options.async_configure(
+        fid, {"duration": "20"}
     )
     assert r["type"] is FlowResultType.SHOW_PROGRESS
     task2 = hass.config_entries.options._progress[fid].async_get_progress_task()
@@ -508,9 +552,9 @@ async def test_flow_monitor_busy_no_tuya_no_channels(hass, fakes, monkeypatch):
         fid, {"next_step_id": "monitor"}
     )
     assert r["step_id"] == "monitor_busy"
-    assert list(r["menu_options"]) == ["monitor_start", "init"]
+    assert list(r["menu_options"]) == ["monitor_duration", "init"]
     r = await hass.config_entries.options.async_configure(
-        fid, {"next_step_id": "monitor_start"}
+        fid, {"next_step_id": "monitor_duration"}
     )
     assert r["step_id"] == "monitor_busy"
     assert rt.tuya.scan_status_calls == []
@@ -571,6 +615,7 @@ async def test_flow_passes_tuya_and_knx_locks(hass, fakes, monkeypatch):
     async def wrap(*args, **kwargs):
         captured["tuya_lock"] = kwargs.get("tuya_lock")
         captured["knx_lock"] = kwargs.get("knx_lock")
+        captured["window_s"] = kwargs.get("window_s")
         return await orig(*args, **kwargs)
 
     monkeypatch.setattr(monitor, "async_monitor", wrap)
@@ -578,6 +623,7 @@ async def test_flow_passes_tuya_and_knx_locks(hass, fakes, monkeypatch):
     assert r["step_id"] == "monitor_result"
     assert captured["tuya_lock"] is rt.tuya_coord._io_lock
     assert captured["knx_lock"] is rt.knx._io_lock
+    assert captured["window_s"] == 20
 
 
 async def test_flow_cancel_releases_flag_and_lock(hass, fakes, monkeypatch):
@@ -590,8 +636,11 @@ async def test_flow_cancel_releases_flag_and_lock(hass, fakes, monkeypatch):
     await hass.config_entries.options.async_configure(
         fid, {"next_step_id": "monitor"}
     )
+    await hass.config_entries.options.async_configure(
+        fid, {"next_step_id": "monitor_duration"}
+    )
     r = await hass.config_entries.options.async_configure(
-        fid, {"next_step_id": "monitor_start"}
+        fid, {"duration": "20"}
     )
     task = hass.config_entries.options._progress[fid].async_get_progress_task()
     assert task is not None
@@ -624,7 +673,7 @@ def test_monitor_translations_three_files_same_keys_and_placeholders():
     zsteps = zh["options"]["step"]
     esteps = en["options"]["step"]
     need = {
-        "monitor", "monitor_start", "monitor_result",
+        "monitor", "monitor_duration", "monitor_start", "monitor_result",
         "monitor_busy", "monitor_no_tuya", "monitor_no_channels", "monitor_error",
     }
     assert need <= set(zsteps) and need <= set(esteps)
@@ -643,26 +692,62 @@ def test_monitor_translations_three_files_same_keys_and_placeholders():
     assert ph(zsteps["monitor_error"]["description"]) == {"error"}
     assert zsteps["monitor_result"]["description"] == "{result}"
     assert esteps["monitor_result"]["description"] == "{result}"
+    assert ph(zsteps["monitor_start"]["description"]) == {"window_s"}
+    assert ph(zsteps["monitor_start"]["description"]) == ph(
+        esteps["monitor_start"]["description"]
+    )
+    assert ph(zh["options"]["progress"]["monitoring"]) == {"window_s"}
+    assert ph(zh["options"]["progress"]["monitoring"]) == ph(
+        en["options"]["progress"]["monitoring"]
+    )
 
-    assert "去按墙上的开关" in zsteps["monitor"]["description"]
-    assert "不会逐秒刷表" in zsteps["monitor"]["description"]
-    assert "60 秒结束后一次显示" in zsteps["monitor"]["description"]
-    assert "只读" in zsteps["monitor"]["description"]
-    assert zsteps["monitor"]["menu_options"]["monitor_start"] == "开始监测（60 秒）"
+    # monitor 说明页：不再写死 60 秒；默认 20 秒 + 可选 10/20/30/60
+    mdesc = zsteps["monitor"]["description"]
+    assert "60 秒内" not in mdesc
+    assert "每 1 秒" in mdesc and "默认 20 秒" in mdesc
+    assert "10 / 20 / 30 / 60 秒" in mdesc
+    assert "3 秒" in mdesc and "提前结束" in mdesc
+    assert "去按墙上的开关" in mdesc
+    assert "不会逐秒刷表" in mdesc
+    assert "只读" in mdesc
+
+    assert list(zsteps["monitor"]["menu_options"]) == ["monitor_duration", "init"]
+    assert zsteps["monitor"]["menu_options"]["monitor_duration"] == "选择时长并开始…"
     assert zsteps["monitor"]["menu_options"]["init"] == "返回 Options 菜单"
-    assert zsteps["monitor_result"]["menu_options"]["monitor_again"] == "再监测一次（60 秒）"
+    assert "monitor_start" not in zsteps["monitor"]["menu_options"]
+
+    # monitor_duration 表单翻译
+    d = zsteps["monitor_duration"]
+    assert d["title"] == "选择监测时长"
+    assert d["data"]["duration"] == "监测时长"
+    assert "默认 20 秒" in d["description"]
+    assert "3 秒内没有新变化" in d["description"]
+    assert "3 秒内又有变化" in d["description"]
+    assert "10 / 20 / 30 / 60 秒" in d["description"]
+    for doc in (zh, en, strings):
+        assert doc["options"]["error"]["invalid_duration"]
+    assert zh["options"]["error"]["invalid_duration"] == (
+        "监测时长只能是 10 / 20 / 30 / 60 秒。"
+    )
+
+    assert zsteps["monitor_result"]["menu_options"]["monitor_again"] == "再监测一次…"
+    assert zsteps["monitor_error"]["menu_options"]["monitor_again"] == "再监测一次…"
+    assert "60 秒" not in zsteps["monitor_result"]["menu_options"]["monitor_again"]
+    assert list(zsteps["monitor_busy"]["menu_options"]) == ["monitor_duration", "init"]
     assert zsteps["monitor_busy"]["description"] == (
         "同一集成的另一个扫描或实时监测还没结束，请等它完成后再试。"
     )
+
+    prog = zh["options"]["progress"]["monitoring"]
+    assert "最多 {window_s} 秒" in prog
+    assert "现在去按墙上的开关" in prog
+    assert "3 秒无新变化就提前" in prog
+    assert "关闭本窗口会取消监测" in prog
+    assert "60 秒" not in prog
+    assert prog == zsteps["monitor_start"]["description"]
+
     for key in ("monitor_no_tuya", "monitor_no_channels"):
         assert list(zsteps[key]["menu_options"]) == ["init"]
     assert "GW_DEV" in zsteps["monitor_no_tuya"]["description"]
     assert "localKey" in zsteps["monitor_no_tuya"]["description"]
     assert "扫描网关设备" in zsteps["monitor_no_channels"]["description"]
-
-    prog = zh["options"]["progress"]["monitoring"]
-    assert "现在去按墙上的开关" in prog
-    assert "关闭本窗口会取消监测" in prog
-    assert prog == zsteps["monitor_start"]["description"]
-    assert zh["options"]["progress"]["monitoring"] == zh["options"]["progress"]["monitoring"]
-    assert en["options"]["progress"]["monitoring"]

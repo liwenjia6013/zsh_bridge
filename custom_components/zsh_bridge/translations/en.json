@@ -249,21 +249,21 @@
       },
       "monitor": {
         "title": "Realtime monitor: press a wall switch to find the channel",
-        "description": "Every second for 60 seconds this reads the gateway's {channels} known Zigbee channels:\n· Light channels: {light_channels} (dp24–27)\n· Curtain motors: {curtain_channels} (dp1)\n\nTap \"Start monitoring\", then press a wall switch (pressing it again to switch back is fine). After 60 seconds it lists the channels whose dp changed, old → new value, and the second it changed — for you to compare.\n\nRead-only: no device table or poll settings are changed. During the window Tuya polling / commands are delayed by up to about 60 seconds (KNX is unaffected).\nHA's progress dialog only shows fixed text (no live table); results are shown once after the 60 seconds.",
+        "description": "Every 1 second this reads the gateway's {channels} known Zigbee channels:\n· Light channels: {light_channels} (dp24–27)\n· Curtain motors: {curtain_channels} (dp1)\n\nTap \"Choose duration and start…\" to pick the monitor duration (10 / 20 / 30 / 60 seconds, default 20 s), then press a wall switch (pressing it again to switch back is fine).\n· If any channel changes: it ends early as soon as there is no new change for 3 seconds, and shows the result right away.\n· If nothing changes: it runs the full selected duration, then shows the result.\n\nRead-only: no device table or poll settings are changed. During the window Tuya polling / commands are delayed by up to about the selected seconds (KNX is unaffected).\nHA's progress dialog only shows fixed text (no live table); the result is shown once at the end.",
         "menu_options": {
-          "monitor_start": "Start monitoring (60 seconds)",
+          "monitor_duration": "Choose duration and start…",
           "init": "Back to Options menu"
         }
       },
       "monitor_start": {
         "title": "Monitoring in realtime…",
-        "description": "Monitoring in realtime (~60 seconds)… Now press a wall switch, pressing it again to switch back is fine. In 60 seconds the channels that reacted are shown; closing this window cancels monitoring."
+        "description": "Monitoring in realtime (up to {window_s} seconds)… Now press a wall switch; if anything changes, the result is shown early after 3 seconds without a new change. Closing this window cancels monitoring."
       },
       "monitor_result": {
         "title": "Realtime monitor result",
         "description": "{result}",
         "menu_options": {
-          "monitor_again": "Monitor again (60 seconds)",
+          "monitor_again": "Monitor again…",
           "init": "Back to Options menu"
         }
       },
@@ -271,7 +271,7 @@
         "title": "A scan / monitor is already running",
         "description": "Another scan or realtime monitor for this integration has not finished yet. Please wait for it to finish and try again.",
         "menu_options": {
-          "monitor_start": "Start monitoring (60 seconds)",
+          "monitor_duration": "Choose duration and start…",
           "init": "Back to Options menu"
         }
       },
@@ -293,8 +293,15 @@
         "title": "Realtime monitor failed",
         "description": "Realtime monitoring did not get a usable reading: {error}. Please try again later.",
         "menu_options": {
-          "monitor_again": "Monitor again (60 seconds)",
+          "monitor_again": "Monitor again…",
           "init": "Back to Options menu"
+        }
+      },
+      "monitor_duration": {
+        "title": "Choose monitor duration",
+        "description": "Choose the duration for this monitor (10 / 20 / 30 / 60 seconds, default 20 seconds).\nIt ends at the selected duration: with no change it runs the full selected duration; if any channel changes mid-way, it ends early once there is no new change for 3 seconds after that change and shows the result right away.\nA new change within those 3 seconds restarts the 3 second timer.",
+        "data": {
+          "duration": "Monitor duration"
         }
       }
     },
@@ -325,11 +332,12 @@
       "unknown": "Unknown error, check the Home Assistant log.",
       "no_selection": "Select at least one channel, or tick “Select all”.",
       "invalid_selection": "The selected channels are no longer valid. Scan again and re-select.",
-      "stale_selection": "The device list just changed: some selected channels were already added. The selectable list has been refreshed; please confirm again."
+      "stale_selection": "The device list just changed: some selected channels were already added. The selectable list has been refreshed; please confirm again.",
+      "invalid_duration": "Monitor duration must be 10 / 20 / 30 / 60 seconds."
     },
     "progress": {
       "scanning": "Scanning the gateway's Zigbee sub-devices… Reading the loadModules Zigbee list (retrying on failure) and the online device list (retrying on failure), then reading dps per cid; up to about 60 seconds.",
-      "monitoring": "Monitoring in realtime (~60 seconds)… Now press a wall switch, pressing it again to switch back is fine. In 60 seconds the channels that reacted are shown; closing this window cancels monitoring."
+      "monitoring": "Monitoring in realtime (up to {window_s} seconds)… Now press a wall switch; if anything changes, the result is shown early after 3 seconds without a new change. Closing this window cancels monitoring."
     }
   }
 }

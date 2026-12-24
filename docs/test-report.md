@@ -1,5 +1,7 @@
 # zsh_bridge · HA 集成测试报告（阶段汇总）
 
+> 2026-12-24 追加：实时监测「更快看到结果」（`docs/design-monitor-fast.md`，56 条 U-65…U-120）实现于 `monitor.py` / `config_flow.py` 的 monitor 段；新增 `tests/test_monitor_fast.py` 15 项 + 桥测补测 `tests/test_monitor_fast_gaps.py` 15 项，旧 monitor 测试按新口径更新；`pytest -q tests` → 217 passed。
+
 > 2026-12-23 追加：Options「实时监测」（`docs/design-monitor.md`，64 条 U）新增 `monitor.py` + `tests/test_monitor_flow.py` 18 项与 `tests/test_monitor_gaps.py` 18 项；`pytest -q tests` → 185 passed。
 
 > 2026-12-22 追加：`loadModules` 补全扫描（scan2）的 15 项自测见 `tests/test_discovery2_flow.py`；当前 `pytest -q tests` → 149 passed。

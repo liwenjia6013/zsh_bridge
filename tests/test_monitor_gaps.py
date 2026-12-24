@@ -125,7 +125,8 @@ async def test_curtain_dp1_events_group_title_and_other_dps_ignored(hass, fakes,
         ("open", "close", 1.0), ("close", "stop", 3.0),
     ]
     assert ch.count == 2 and ch.first_s == 1.0 and ch.last_s == 3.0
-    assert out.rounds_ok == 60 and out.rounds_partial == 0 and out.rounds_failed == 0
+    assert out.rounds_ok == 6 and out.rounds_partial == 0 and out.rounds_failed == 0
+    assert out.stop_reason == "changed"
     text = monitor.render_result(out)
     assert f"开合帘电机 {cid} · curtain" in text
     assert Counter(c.type_label for c in out.channels) == {
@@ -159,7 +160,8 @@ async def test_other_dps_and_non_channel_cids_are_ignored(hass, fakes, monkeypat
     _script_scan(tuya, mut)
     out = await monitor.async_monitor(hass, tuya, rt.gateway, devices_45())
     assert out.changed == [] and out.events == []
-    assert out.rounds_total == 60 and out.rounds_ok == 60
+    assert out.rounds_total == 20 and out.rounds_ok == 20
+    assert out.stop_reason == "duration"
     assert "没有检测到变化" in monitor.render_result(out)
 
 
@@ -176,7 +178,7 @@ async def test_frozen_channels_during_window(hass, monkeypatch):
 
     out = await monitor.async_monitor(hass, _Tuya(), None, devices)
     assert len(out.channels) == 38
-    assert out.rounds_total == 60
+    assert out.rounds_total == 20
     assert all(len(c) == 14 for c in calls["cids"])
     # 下一次「开始监测」重新取（此时设备表已空）
     assert monitor.channels_from_devices(devices) == []
@@ -210,7 +212,8 @@ async def test_missing_none_skips_and_truthy_equivalent_not_change(hass, fakes, 
     _script_scan(tuya, {2: s2, 3: s3, 5: s5, 6: s6, 7: s7})
     out = await monitor.async_monitor(hass, tuya, rt.gateway, devices_45())
     assert out.rounds_partial == 1  # 只有 None 的那轮少 1 通道
-    assert out.rounds_ok == 60 and out.rounds_failed == 0
+    assert out.rounds_ok == 9 and out.rounds_failed == 0
+    assert out.stop_reason == "changed"
     chs = [c for c in out.changed if c.cid == cid and c.dp == "24"]
     assert len(chs) == 1
     assert [(e.before, e.after, e.t_s) for e in chs[0].events] == [
@@ -237,15 +240,15 @@ async def test_late_baseline_and_unread_channels_issues(hass, fakes, monkeypatch
     mut.n = 1
     _script_scan(tuya, {i: mut for i in range(1, 61)})
     out = await monitor.async_monitor(hass, tuya, rt.gateway, devices_45())
-    assert out.rounds_total == 60 and out.rounds_ok == 60 and out.rounds_failed == 0
-    assert out.rounds_partial == 60
+    assert out.rounds_total == 20 and out.rounds_ok == 20 and out.rounds_failed == 0
+    assert out.rounds_partial == 20
     assert {c.cid for c in out.unread_channels} == {unread_cid}
     assert len(out.unread_channels) == 4
     assert {c.cid for c in out.baseline_missing} == {late_cid}
     assert len(out.baseline_missing) == 4
     assert out.changed == []
     joined = "\n".join(out.issues)
-    assert "部分轮询失败：60 轮" in joined
+    assert "部分轮询失败：20 轮" in joined
     assert "没读到" in joined and unread_cid in joined
     assert "基线缺 4 个通道" in joined and late_cid in joined
     assert "没有检测到变化" in monitor.render_result(out)
@@ -307,13 +310,13 @@ async def test_tick_grid_slow_rounds_no_catchup(hass, fakes, monkeypatch):
 
     tuya.scan_status = slow
     out = await monitor.async_monitor(hass, tuya, rt.gateway, devices_45())
-    assert out.rounds_total == len(starts) == 18
-    assert out.deadline == out.started_at + 60.0
+    assert out.rounds_total == len(starts) == 6
+    assert out.deadline == out.started_at + 20.0
     assert all(t < out.deadline for t in starts)
     gaps = [b - a for a, b in zip(starts, starts[1:])]
     assert all(g >= 3.5 - 1e-9 for g in gaps)  # 2.5s 读 + 1.0s 等
     assert set(sleeps) == {1.0}
-    assert out.rounds_ok == 18 and out.rounds_failed == 0
+    assert out.rounds_ok == 6 and out.rounds_failed == 0
 
 
 async def test_exception_round_counted_failed_no_crash(hass, fakes, monkeypatch):
@@ -331,8 +334,8 @@ async def test_exception_round_counted_failed_no_crash(hass, fakes, monkeypatch)
 
     tuya.scan_status = scan
     out = await monitor.async_monitor(hass, tuya, rt.gateway, devices_45())
-    assert out.rounds_total == 60
-    assert out.rounds_failed == 1 and out.rounds_ok == 59 and out.rounds_partial == 0
+    assert out.rounds_total == 20
+    assert out.rounds_failed == 1 and out.rounds_ok == 19 and out.rounds_partial == 0
     assert out.last_error == "boom"
     assert monitor.fatal_error(out) == ""
     assert monitor.render_result(out)
@@ -354,7 +357,7 @@ async def test_monitor_partial_failed_rounds_after_valid_must_issue(hass, fakes,
 
     tuya.scan_status = scan
     out = await monitor.async_monitor(hass, tuya, rt.gateway, devices_45())
-    assert out.rounds_ok == 2 and out.rounds_failed == 58
+    assert out.rounds_ok == 2 and out.rounds_failed == 18
     assert monitor.fatal_error(out) == ""  # 不是 error 态
     # U-46 / §6.4：有成功读数但之后 58 轮全失败 → 结果要带 issues 说明失败轮次
     assert out.issues and any("失败" in i for i in out.issues), out.issues
@@ -480,7 +483,7 @@ async def test_monitor_holds_tuya_lock_blocks_poll_keeps_entity_available(
     out = await asyncio.wait_for(task, 10)
     await asyncio.wait_for(acquired.wait(), 2)
     await w
-    assert out.rounds_total == 60
+    assert out.rounds_total == 20
     assert rt.tuya_coord._io_lock.locked() is False
 
     # 窗口结束后 coordinator 轮询恢复
@@ -544,7 +547,11 @@ async def test_other_flows_scan_and_monitor_busy_while_monitor_running(
     )
     assert r["step_id"] == "monitor"
     r = await hass.config_entries.options.async_configure(
-        fid, {"next_step_id": "monitor_start"}
+        fid, {"next_step_id": "monitor_duration"}
+    )
+    assert r["type"] is FlowResultType.FORM and r["step_id"] == "monitor_duration"
+    r = await hass.config_entries.options.async_configure(
+        fid, {"duration": "20"}
     )
     assert r["type"] is FlowResultType.SHOW_PROGRESS
     task = hass.config_entries.options._progress[fid].async_get_progress_task()
@@ -563,7 +570,7 @@ async def test_other_flows_scan_and_monitor_busy_while_monitor_running(
     )
     assert r3["step_id"] == "monitor_busy"
     r3b = await hass.config_entries.options.async_configure(
-        fid3, {"next_step_id": "monitor_start"}
+        fid3, {"next_step_id": "monitor_duration"}
     )
     assert r3b["step_id"] == "monitor_busy"
 

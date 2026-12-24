@@ -8,7 +8,9 @@ pytest 9.0.3 · habluetooth 6.26.5；`tinytuya==1.22.0`）
 
 ```bash
 /tmp/ha_test_venv/bin/python -m pytest -q tests
-# 最终：185 passed（U-46 缺陷已修）
+# 阶段 3 桥测补测后：217 passed（202 + 桥测 fast gaps 15）
+# 桥栈阶段 2 自测时：202 passed（187 + 实时监测 fast 15）
+# 上一轮末：185 passed（U-46 缺陷已修）
 # 阶段 3 桥测补测时：1 failed, 184 passed（U-46 留证）
 # 桥栈阶段 2 自测时：167 passed（149 + 实时监测 18）
 # 上一轮末：149 passed（T-19 缺陷已修）
@@ -152,3 +154,34 @@ flow 只有基线 → monitor_error；改名后设备名+aid；静态（无 HTTP
 **结果**：新增 18 项 → 17 passed / **1 failed**（`test_monitor_partial_failed_rounds_after_valid_must_issue`，
 U-46 缺陷留证）。全量 `1 failed, 184 passed in 12.56s`；**U-46 修后复验 185 passed**。报告：`docs/test-report-monitor.md`。
 桥测只改 `tests/` 与报告；未改产品代码、未 commit/push。
+
+
+## 实时监测 更快看到结果：时长可选 + 3 秒早停（docs/design-monitor-fast.md）
+
+新增 `tests/test_monitor_fast.py`（15 项）+ 旧 monitor 测试按新口径更新：
+- 常量 `MONITOR_WINDOW_OPTIONS=(10,20,30,60)` / 默认 20 / `QUIET=3`；monitor 说明菜单 `monitor_duration`+`init`；
+  `monitor_duration` 表单 `duration` dropdown 4 选项、默认 "20"、`custom_value` 让非法值到 handler →
+  `errors.duration="invalid_duration"`（不起 task）；四种时长都走到 progress 且 `window_s` 一致；
+  `monitor_again` 回时长表单并回填上次；新 flow 默认回 20；duration 不写 options。
+- 60 秒窗口 T+10 首变 → T+13 早停（13 轮、`stop_reason="changed"`、`duration_s 13.0`、头部精确匹配）；
+  滚动重置（T+10、T+12 → T+15）；quiet 跨 deadline → `duration`（10 秒窗口 T+9 变 → 到 10 结束）；
+  10 秒窗口 T+3 变 → T+6 早停；默认 20 无变化 → 20 轮 / `duration` / 头部 `实际 20.0 秒 · 到时结束`；
+  None / True-vs-1 不武装 quiet；`fatal_error` / unread issue / 页脚改为「本次监测内」；
+  早停流程 finally 释放 flag/lock、options deep-equal。
+- 旧 `test_monitor_flow.py` / `test_monitor_gaps.py` 的 60 秒断言与 flow 路径已按 `design-monitor-fast.md` §1.4 更新。
+
+**结果**：`/tmp/ha_test_venv/bin/python -m pytest -q tests` → **202 passed in 13.98s**。
+
+
+## 桥测独立补测·实时监测 fast（阶段 3，15 项）
+
+新增 `tests/test_monitor_fast_gaps.py`（15 项），补 `docs/design-monitor-fast.md` U-65…U-120 缺口：
+selector `custom_value` + 6 个非法 duration 值（不建 task/不改状态）→ 合法 30；提交时重判 busy/no_tuya/no_channels；
+持续变化（10s 每轮翻）不早停跑满 10 轮；quiet==deadline 边界（T+17→duration 20 轮 / T+16→changed 19 轮）；
+20s 窗 T+10 变→13 轮；同轮 2 通道变化只设一次 quiet（T+5→T+8）；慢轮 t_s clamp window（10 不是 13）；
+loadModules 2s 也占窗口（8 轮）；早停后 monitor_again 改 10s 无变化不残留旧 events；
+3 秒静默 sleep 中 cancel 释放锁/flag；早停后 coordinator 轮询恢复；error→again 回填 30；
+非法后保留上次 good；三份翻译/window_s 占位/20s 无 60 秒文案；静态 manifest/无 HTTP/CSS、64/56/59/54 计数。
+
+**结果**：15 passed；全量 `217 passed in 16.71s`（0 failed；本轮未发现缺陷 P0/P1/P2=0）。
+报告：`docs/test-report-monitor-fast.md`。桥测只改 `tests/` 与报告；未改产品代码、未 commit/push。

@@ -454,10 +454,12 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
         self._scan_task = None
         self._scan_outcome = None
         self._scan_error: str | None = None
-        # 实时监测（docs/design-monitor.md）
+        # 实时监测（docs/design-monitor.md + docs/design-monitor-fast.md）
         self._monitor_task = None
         self._monitor_outcome = None
         self._monitor_error: str | None = None
+        # 选的监测时长只存 flow 内存（不写 options）；首次默认 20 秒
+        self._monitor_window_s = int(monitor.MONITOR_DEFAULT_WINDOW_S)
 
     # ------------------------------------------------------------------
     # helpers
@@ -899,13 +901,13 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
     async def async_step_monitor(
         self, user_input: dict | None = None
     ) -> ConfigFlowResult:
-        """Describe the 60 s monitor: counts + how-to; no task started here."""
+        """Describe the monitor: counts + how-to; no task started here."""
         runtime = self._scan_runtime()
         if runtime is None or getattr(runtime, "tuya", None) is None:
             return self.async_show_menu(step_id="monitor_no_tuya", menu_options=["init"])
         if getattr(runtime, "scan_in_progress", False):
             return self.async_show_menu(
-                step_id="monitor_busy", menu_options=["monitor_start", "init"]
+                step_id="monitor_busy", menu_options=["monitor_duration", "init"]
             )
         channels = self._monitor_channels()
         if not channels:
@@ -914,11 +916,68 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
             )
         return self.async_show_menu(
             step_id="monitor",
-            menu_options=["monitor_start", "init"],
+            menu_options=["monitor_duration", "init"],
             description_placeholders=self._monitor_count_placeholders(channels),
         )
 
-    async def _async_run_monitor(self, runtime, devices: list[dict]) -> None:
+    def _monitor_duration_schema(self) -> vol.Schema:
+        window = int(self._monitor_window_s)
+        schema = vol.Schema(
+            {
+                vol.Required("duration", default=str(window)): SelectSelector(
+                    SelectSelectorConfig(
+                        options=[
+                            SelectOptionDict(value=str(v), label=f"{v} 秒")
+                            for v in monitor.MONITOR_WINDOW_OPTIONS
+                        ],
+                        mode=SelectSelectorMode.DROPDOWN,
+                        # 让任意字符串过 schema → 由 handler 校验并回
+                        # errors.duration="invalid_duration"（U-69 可达）
+                        custom_value=True,
+                    )
+                )
+            }
+        )
+        return self.add_suggested_values_to_schema(
+            schema, {"duration": str(window)}
+        )
+
+    async def async_step_monitor_duration(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        """Choose the monitor window (10/20/30/60 s, default/last = flow state)."""
+        runtime = self._scan_runtime()
+        if runtime is None or getattr(runtime, "tuya", None) is None:
+            return self.async_show_menu(step_id="monitor_no_tuya", menu_options=["init"])
+        if getattr(runtime, "scan_in_progress", False):
+            return self.async_show_menu(
+                step_id="monitor_busy", menu_options=["monitor_duration", "init"]
+            )
+        if not self._monitor_channels():
+            return self.async_show_menu(
+                step_id="monitor_no_channels", menu_options=["init"]
+            )
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            raw = str(user_input.get("duration") or "").strip()
+            try:
+                value = int(raw)
+            except (TypeError, ValueError):
+                value = None
+            if value in monitor.MONITOR_WINDOW_OPTIONS:
+                self._monitor_window_s = value
+                return await self.async_step_monitor_start()
+            errors["duration"] = "invalid_duration"
+        return self.async_show_form(
+            step_id="monitor_duration",
+            data_schema=self._monitor_duration_schema(),
+            errors=errors,
+        )
+
+    async def _async_run_monitor(
+        self, runtime, devices: list[dict], window_s: int
+    ) -> None:
         try:
             tuya_coord = getattr(runtime, "tuya_coord", None)
             tuya_lock = (
@@ -933,6 +992,7 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
                 runtime.tuya,
                 runtime.gateway,
                 devices,
+                window_s=window_s,
                 tuya_lock=tuya_lock,
                 knx_lock=knx_lock,
             )
@@ -947,10 +1007,11 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
     async def async_step_monitor_start(
         self, user_input: dict | None = None
     ) -> ConfigFlowResult:
-        """Start (or resume) the 60 s monitor task + SHOW_PROGRESS."""
+        """Start (or resume) the monitor task + SHOW_PROGRESS."""
         runtime = self._scan_runtime()
         if runtime is None or getattr(runtime, "tuya", None) is None:
             return self.async_show_menu(step_id="monitor_no_tuya", menu_options=["init"])
+        window_s = int(self._monitor_window_s)
 
         if self._monitor_task is None:
             channels = self._monitor_channels()
@@ -960,18 +1021,19 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
                 )
             if getattr(runtime, "scan_in_progress", False):
                 return self.async_show_menu(
-                    step_id="monitor_busy", menu_options=["monitor_start", "init"]
+                    step_id="monitor_busy", menu_options=["monitor_duration", "init"]
                 )
             runtime.scan_in_progress = True
             self._monitor_outcome = None
             self._monitor_error = None
             snapshot = [dict(d) for d in (self._options().get(CONF_DEVICES) or [])]
             self._monitor_task = self.hass.async_create_task(
-                self._async_run_monitor(runtime, snapshot)
+                self._async_run_monitor(runtime, snapshot, window_s)
             )
             return self.async_show_progress(
                 step_id="monitor_start",
                 progress_action="monitoring",
+                description_placeholders={"window_s": str(window_s)},
                 progress_task=self._monitor_task,
             )
 
@@ -979,6 +1041,7 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
             return self.async_show_progress(
                 step_id="monitor_start",
                 progress_action="monitoring",
+                description_placeholders={"window_s": str(window_s)},
                 progress_task=self._monitor_task,
             )
 
@@ -1020,7 +1083,8 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
         self._monitor_outcome = None
         self._monitor_error = None
         self._monitor_task = None
-        return await self.async_step_monitor_start()
+        # 回到时长表单（保留上次选的时长作为默认），不直接开始
+        return await self.async_step_monitor_duration()
 
     async def async_step_monitor_error(
         self, user_input: dict | None = None
@@ -1034,7 +1098,7 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict | None = None
     ) -> ConfigFlowResult:
         return self.async_show_menu(
-            step_id="monitor_busy", menu_options=["monitor_start", "init"]
+            step_id="monitor_busy", menu_options=["monitor_duration", "init"]
         )
 
     async def async_step_monitor_no_tuya(

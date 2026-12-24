@@ -1,12 +1,14 @@
 """Read-only realtime monitor: press a wall switch, see which channel reacted.
 
-Spec: docs/design-monitor.md (64 U-xx checks).
+Spec: docs/design-monitor.md + docs/design-monitor-fast.md (56 U-xx checks).
 
-The window is a fixed 60 s (``MONITOR_WINDOW_S``): from a frozen channel list
-(known light dp24-27 + curtain dp1 from the current options.devices) it polls
-``tuya.scan_status`` once per 1 s tick, keeps a per-channel baseline (first
-valid value) and records every transition.  It never writes options, devices,
-coordinator state or calls any write RPC.
+A configurable window (``MONITOR_WINDOW_OPTIONS`` = 10/20/30/60 s, default
+20 s): from a frozen channel list (known light dp24-27 + curtain dp1 from the
+current options.devices) it polls ``tuya.scan_status`` once per 1 s tick,
+keeps a per-channel baseline (first valid value) and records every transition.
+After any change, a 3 s rolling quiet period decides the early stop
+(``MONITOR_QUIET_S``); without changes the whole selected window runs.
+It never writes options, devices, coordinator state or calls any write RPC.
 """
 from __future__ import annotations
 
@@ -24,7 +26,9 @@ from .coordinator import truthy
 
 _LOGGER = logging.getLogger(__name__)
 
-MONITOR_WINDOW_S = 60.0
+MONITOR_WINDOW_OPTIONS = (10, 20, 30, 60)
+MONITOR_DEFAULT_WINDOW_S = 20.0
+MONITOR_QUIET_S = 3.0
 MONITOR_INTERVAL_S = 1.0
 MONITOR_MAX_CHANNELS = 20
 MONITOR_MAX_EVENTS = 6
@@ -127,6 +131,14 @@ class MonitorOutcome:
     load_ok: bool = True
     started_at: float = 0.0
     deadline: float = 0.0
+    # docs/design-monitor-fast.md: selected window + early-stop bookkeeping
+    window_s: float = MONITOR_DEFAULT_WINDOW_S
+    stop_reason: str = "duration"
+    quiet_s: float = MONITOR_QUIET_S
+
+    @property
+    def early_stopped(self) -> bool:
+        return self.stop_reason == "changed"
 
 
 # ---------------------------------------------------------------------------
@@ -227,7 +239,7 @@ def _round_error(errors) -> str:
 def fatal_error(outcome: MonitorOutcome) -> str:
     """``monitor_error`` text; empty string when the outcome is usable."""
     if outcome.rounds_ok == 0:
-        return "基线读取失败：60 秒内没有任何一次成功的 status 读取（{}）。".format(
+        return "基线读取失败：本次监测内没有任何一次成功的 status 读取（{}）。".format(
             outcome.last_error or "无有效读数"
         )
     if outcome.rounds_ok == 1 and outcome.rounds_failed > 0:
@@ -238,7 +250,7 @@ def fatal_error(outcome: MonitorOutcome) -> str:
 
 
 # ---------------------------------------------------------------------------
-# The 60 s window
+# The selected window (early stop after a 3 s rolling quiet period)
 # ---------------------------------------------------------------------------
 async def _call_scan_status(hass: HomeAssistant, tuya, cids, deadline):
     return await hass.async_add_executor_job(
@@ -252,28 +264,39 @@ async def async_monitor(
     gateway,
     devices,
     *,
+    window_s: float = MONITOR_DEFAULT_WINDOW_S,
     tuya_lock=None,
     knx_lock=None,
 ) -> MonitorOutcome:
-    """Run one read-only 60 s monitor window.
+    """Run one read-only monitor window of ``window_s`` seconds.
+
+    Any channel change arms a rolling 3 s quiet deadline; if the quiet period
+    completes before the selected window, the monitor stops early
+    (``stop_reason == "changed"``).  Without changes it runs the full window
+    (``stop_reason == "duration"``).
 
     ``tuya_lock`` (the TuyaCoordinator ``_io_lock``) is held for the whole
-    window, so the 20 s Tuya poll / commands wait (up to ~60 s) instead of
-    running concurrently.  ``knx_lock`` is the runtime KNX lock used only for
-    the single (optional) loadModules label read.
+    actual window.  ``knx_lock`` is the runtime KNX lock used only for the
+    single (optional) loadModules label read.
     """
+    window = float(window_s)
     if tuya_lock is not None:
         async with tuya_lock:
-            return await _async_monitor_window(hass, tuya, gateway, devices, knx_lock)
-    return await _async_monitor_window(hass, tuya, gateway, devices, knx_lock)
+            return await _async_monitor_window(
+                hass, tuya, gateway, devices, knx_lock, window
+            )
+    return await _async_monitor_window(
+        hass, tuya, gateway, devices, knx_lock, window
+    )
 
 
 async def _async_monitor_window(
-    hass: HomeAssistant, tuya, gateway, devices, knx_lock
+    hass: HomeAssistant, tuya, gateway, devices, knx_lock, window_s=MONITOR_DEFAULT_WINDOW_S
 ) -> MonitorOutcome:
+    window = float(window_s)
     started_wall_dt = datetime.now()
     t0 = time.monotonic()
-    deadline = t0 + MONITOR_WINDOW_S
+    deadline = t0 + window
 
     channels = channels_from_devices(devices)
     outcome = MonitorOutcome(
@@ -281,6 +304,8 @@ async def _async_monitor_window(
         channels=channels,
         started_at=t0,
         deadline=deadline,
+        window_s=window,
+        quiet_s=MONITOR_QUIET_S,
     )
     if not channels:
         outcome.ended_wall_dt = datetime.now()
@@ -333,6 +358,7 @@ async def _async_monitor_window(
     rounds_failed = 0
 
     next_tick = t0 + MONITOR_INTERVAL_S
+    quiet_until: float | None = None
 
     while time.monotonic() < deadline:
         rounds_total += 1
@@ -345,7 +371,7 @@ async def _async_monitor_window(
             last_error = str(exc) or "dps 读取失败"
 
         now = time.monotonic()
-        t_s = round(min(MONITOR_WINDOW_S, max(0.0, now - t0)), 1)
+        t_s = round(min(window, max(0.0, now - t0)), 1)
 
         round_valid: dict[tuple[str, str, str], str] = {}
         for ch in channels:
@@ -377,6 +403,7 @@ async def _async_monitor_window(
         elif valid_count == 0 and not last_error:
             last_error = "无有效读数"
 
+        changed_this_round = False
         for ch in channels:
             new = round_valid.get(ch.key)
             if new is None:
@@ -390,19 +417,36 @@ async def _async_monitor_window(
                     ChangeEvent(t_s=t_s, before=last[ch.key], after=new)
                 )
                 last[ch.key] = new
+                changed_this_round = True
+
+        if changed_this_round:
+            # rolling quiet period: every new change (same or another channel)
+            # resets the 3 s deadline (one reset per round, not per channel).
+            quiet_until = time.monotonic() + MONITOR_QUIET_S
 
         now = time.monotonic()
-        if now >= deadline:
+        end_at = deadline if quiet_until is None else min(deadline, quiet_until)
+        if now >= end_at:
             break
         if next_tick <= now:
             # missed tick(s): skip them, next tick is now + 1s (no catch-up)
             next_tick = now + MONITOR_INTERVAL_S
+        if next_tick >= end_at:
+            # quiet deadline / window reached before the next tick: wait it
+            # out and stop — never fire an extra scan_status round.
+            await asyncio.sleep(max(0.0, end_at - now))
+            break
         sleep_for = max(0.0, next_tick - time.monotonic())
         await asyncio.sleep(sleep_for)
         next_tick += MONITOR_INTERVAL_S
 
     outcome.ended_wall_dt = datetime.now()
     outcome.duration_s = time.monotonic() - t0
+    outcome.stop_reason = (
+        "changed"
+        if quiet_until is not None and quiet_until < deadline
+        else "duration"
+    )
     outcome.rounds_total = rounds_total
     outcome.rounds_ok = rounds_ok
     outcome.rounds_partial = rounds_partial
@@ -457,7 +501,7 @@ async def _async_monitor_window(
         )
     if outcome.unread_channels:
         issues.append(
-            "⚠ 这些通道 60 秒内没读到（没有参与比较）：{}。".format(
+            "⚠ 这些通道本次监测内没读到（没有参与比较）：{}。".format(
                 "、".join(channel_label(ch) for ch in outcome.unread_channels)
             )
         )
@@ -496,12 +540,33 @@ def _channel_row(ch: ChangedChannel) -> str:
     )
 
 
+def _window_text(window_s) -> str:
+    try:
+        value = float(window_s)
+    except (TypeError, ValueError):
+        return str(window_s)
+    if value.is_integer():
+        return str(int(value))
+    return f"{value:g}"
+
+
 def render_result(outcome: MonitorOutcome) -> str:
     """The {result} placeholder: grouped changes + stats + issues."""
     total_channels = len(outcome.channels)
+    stop_text = (
+        "提前结束（变化后 3 秒无新变化）"
+        if outcome.stop_reason == "changed"
+        else "到时结束"
+    )
     lines: list[str] = [
-        "实时监测结果 · 60 秒 · {} 通道 · 有效轮询 {} / {} 轮".format(
-            total_channels, outcome.rounds_ok, outcome.rounds_total
+        "实时监测结果 · 计划 {} 秒 · 实际 {:.1f} 秒 · {} · {} 通道 · "
+        "有效轮询 {} / {} 轮".format(
+            _window_text(outcome.window_s),
+            outcome.duration_s,
+            stop_text,
+            total_channels,
+            outcome.rounds_ok,
+            outcome.rounds_total,
         ),
         "开始 {} · 结束 {}".format(
             _hhmmss(outcome.started_wall_dt), _hhmmss(outcome.ended_wall_dt)
@@ -582,6 +647,6 @@ def render_result(outcome: MonitorOutcome) -> str:
 
     lines.append(
         "只比较这 {} 个已知 Zigbee 通道；"
-        "没列出的通道 60 秒内没有检测到变化。".format(total_channels)
+        "没列出的通道在本次监测内没有检测到变化。".format(total_channels)
     )
     return "\n".join(lines)
