@@ -1,13 +1,15 @@
 # HA 2026.8.3 集成自测（桥栈）
 
 **环境**：`/tmp/ha_test_venv`
-（Python 3.14.2 · homeassistant 2026.8.3 · pytest-homeassistant-custom-component 0.13.357 ·
+（Python 3.14.11（临时环境重建后）· homeassistant 2026.8.3 · pytest-homeassistant-custom-component 0.13.357 ·
 pytest 9.0.3 · habluetooth 6.26.5；`tinytuya==1.22.0`）
 
 **运行**（在仓库根）：
 
 ```bash
 /tmp/ha_test_venv/bin/python -m pytest -q tests
+# 阶段 3 桥测补测后：237 passed（230 + 桥测 device grouping gaps 7）
+# 设备合并后：230 passed（217 + tests/test_device_grouping.py 13）
 # 阶段 3 桥测补测后：217 passed（202 + 桥测 fast gaps 15）
 # 桥栈阶段 2 自测时：202 passed（187 + 实时监测 fast 15）
 # 上一轮末：185 passed（U-46 缺陷已修）
@@ -185,3 +187,45 @@ loadModules 2s 也占窗口（8 轮）；早停后 monitor_again 改 10s 无变�
 
 **结果**：15 passed；全量 `217 passed in 16.71s`（0 failed；本轮未发现缺陷 P0/P1/P2=0）。
 报告：`docs/test-report-monitor-fast.md`。桥测只改 `tests/` 与报告；未改产品代码、未 commit/push。
+
+
+## 设备与网关一致：按物理模块合并（docs/design-device-grouping.md）
+
+新增 `tests/test_device_grouping.py`（13 项）：
+- 全新安装直接 21 设备（5 空调 + 1 地暖 + 1 新风 + 10 复合开关 + 4 curtain）、无 hub、所有 via=None、
+  group identifier `entry::switch::<cid>`、按通道数命名（6 四路 / 2 三路 / 2 二路）、34 light 都挂在 10 group 上、
+  默认 light 显示名 `<复合开关名> dpNN`、registry.name 仍是 None、setup 不调 loadModules；
+- 以 46 状态旧 registry 为种子（34 旧 light 设备 + hub + 7 KNX + 4 curtain，via 指向 hub）setup 后 → 21：
+  旧 light device id 与 hub 消失；7 KNX / 4 curtain device id/identifiers/name/area/model 不变；45 实体集合、
+  unique_id、entity_id（含用户拼音改的 entity_id）、用户实体名保留；sfdd_deng 与 light_..._24 同属
+  `二路复合开关 a4c1389f8a38d578`；12 与 13 新增边界：disabled/hidden 一并迁、断点态（旧 light 又出现）重试补齐、
+  legacy 无实体孤儿删除但共享 identifier / foreign 设备保留；
+- 幂等 reload：device id 集合与 entity↔device 映射不变，不再有迁移 INFO；连续两次 reload 稳定；
+- area / name_by_user / labels：多数 area + WARNING、name_by_user 唯一才继承/冲突不猜；group 已有 area 不覆盖；
+- 无 cid light 保留 standalone 设备；单通道 cid 仍建 `复合开关 <cid>` group；
+- 迁移失败（inner 抛错）→ `LOGGER.exception("设备合并迁移失败…")` 但 setup 成功、实体不丢、下一次 reload 补齐并回到 21；
+- options / entry.data deep-equal；monitor.channels_from_devices 仍 38=34 light+4 curtain；manifest 仍只 tinytuya。
+
+旧测试按新结构同步：`test_setup_entities`（9→8 设备、无 hub/via）、`test_entity_gaps`（light device 名/model/friendly_name）、
+`test_discovery2_gaps`（curtain via=None、无 gateway device）、`test_discovery_gaps`（新加 light → 二路复合开关 group）。
+另：`test_monitor_fast_gaps` 3 处 flow 收尾补 `async_block_till_done` + 结果读取，`scan_in_progress is True` /
+`not task.done()` 的瞬时断言改为不依赖时序（重建 3.14.11 venv 后假时钟任务有时立即完成）；cancel 用例改为阻塞 scan
+后再 cancel。未见产品行为变化。
+
+**结果**：`/tmp/ha_test_venv/bin/python -m pytest -q tests` → **230 passed in ~19s**。
+
+
+## 桥测独立补测·设备按物理模块合并（阶段 3，7 项）
+
+新增 `tests/test_device_grouping_gaps.py`（7 项），补 `docs/design-device-grouping.md` 50 条 U 缺口：
+area 2:2 并列取最小 dp（两种方向）/ 无 area 不设 / WARNING 带 cid；group 已有 name_by_user 不覆盖、
+labels 并集、之后改 area/name/labels reload 不覆盖；light entity 的 name/area/labels/icon/aliases 原样（仅 device_id 变）、
+KNX 与 curtain area/labels/identifier 不变、迁移后 45 states 存在、改名 friendly_name 保持；
+`async_remove_device` 调用瞬间该 device 无任何 entity（含 disabled/hidden）、via 清理先于 hub 删除；
+迁移**中途** remove 抛错 → setup 仍 LOADED、实体/身份不丢、旧设备残留、下次 reload 续到 21；
+21 状态再直接 `_sync_device_groups` → states / coordinator data / `_poll_index` / options / device ids 全不变；
+静态：entity.py 无 via_device/gateway_hub_identifier、HUB_MODEL 不再创建、50/56/64/59/54 文档计数、manifest。
+
+**结果**：7 passed；全量 `237 passed in 18.83s`（0 failed；本轮未发现缺陷 P0/P1/P2=0）。
+已知背景 flake（非本轮引入）：`test_new_four_way_same_cid_warning_is_logged` teardown Lingering timer，本轮未复现。
+报告：`docs/test-report-device-grouping.md`。桥测只改 `tests/` 与报告；未改产品代码、未 commit/push。

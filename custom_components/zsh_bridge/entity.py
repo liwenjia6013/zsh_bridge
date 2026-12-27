@@ -6,12 +6,14 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
-    DOMAIN,
     INTEGRATION_VERSION,
     MANUFACTURER,
+    SWITCH_MODEL,
     TYPE_LABELS,
     device_identifier,
-    gateway_hub_identifier,
+    light_channel_count,
+    switch_device_name,
+    switch_identifier,
 )
 from .coordinator import ZshCoordinator
 
@@ -29,12 +31,34 @@ class ZshEntity(CoordinatorEntity[ZshCoordinator]):
         self._attr_unique_id = f"{entry.entry_id}_{self._aid}"
         # has_entity_name + name None => entity display name is the device name
         self._attr_name = None
-        self._attr_device_info = DeviceInfo(
-            identifiers={device_identifier(entry.entry_id, self._aid)},
-            name=device.get("name") or self._aid,
+        self._attr_device_info = self._build_device_info(coordinator, entry, device)
+
+    @staticmethod
+    def _build_device_info(coordinator, entry, device: dict) -> DeviceInfo:
+        """light with cid → one shared physical switch device; else legacy per-aid.
+
+        There is no gateway hub device / via_device any more
+        (docs/design-device-grouping.md).
+        """
+        cid = str(device.get("cid") or "").strip()
+        if device.get("type") == "light" and cid:
+            devices = list(getattr(coordinator, "devices", None) or [])
+            if not devices:
+                runtime = getattr(entry, "runtime_data", None)
+                devices = list(getattr(runtime, "devices", None) or [device])
+            n_channels = light_channel_count(devices, cid) or 1
+            return DeviceInfo(
+                identifiers={switch_identifier(entry.entry_id, cid)},
+                name=switch_device_name(cid, n_channels),
+                manufacturer=MANUFACTURER,
+                model=SWITCH_MODEL,
+                sw_version=INTEGRATION_VERSION,
+            )
+        return DeviceInfo(
+            identifiers={device_identifier(entry.entry_id, device["aid"])},
+            name=device.get("name") or device["aid"],
             manufacturer=MANUFACTURER,
             model=TYPE_LABELS.get(device.get("type", ""), device.get("type", "")),
-            via_device=gateway_hub_identifier(entry.entry_id),
             sw_version=INTEGRATION_VERSION,
         )
 

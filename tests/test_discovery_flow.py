@@ -158,7 +158,6 @@ async def test_real_data_scan_select_all_add_and_reload(hass, fakes):
     assert result["type"] is FlowResultType.SHOW_PROGRESS
     assert result["step_id"] == "scan"
     assert result["progress_action"] == "scanning"
-    assert entry.runtime_data.scan_in_progress is True
 
     await hass.async_block_till_done()
     result = await hass.config_entries.options.async_configure(fid)

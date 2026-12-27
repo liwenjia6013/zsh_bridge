@@ -96,19 +96,30 @@ async def test_setup_8_devices_and_services(hass, fakes):
     }
     assert all(e.has_entity_name for e in entries)
 
-    # device registry: 8 devices + 1 hub, via_device wired
+    # device registry: 7 KNX devices + 1 grouped switch device; no hub/via
     dev_reg = dr.async_get(hass)
     dev_entries = dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
-    assert len(dev_entries) == 9
-    hub = [d for d in dev_entries if d.identifiers == {(DOMAIN, f"{entry.entry_id}_gateway")}]
-    assert len(hub) == 1
-    assert hub[0].name == "智好生活桥（192.168.1.2）"
+    assert len(dev_entries) == 8
+    assert all(d.via_device_id is None for d in dev_entries)
+    assert not any(
+        d.identifiers == {(DOMAIN, f"{entry.entry_id}_gateway")}
+        for d in dev_entries
+    )
     ac1_dev = next(
         d for d in dev_entries if d.identifiers == {(DOMAIN, f"{entry.entry_id}_ac1")}
     )
     assert ac1_dev.name == "空调1"
-    assert ac1_dev.via_device_id == hub[0].id
+    assert ac1_dev.via_device_id is None
     assert ac1_dev.manufacturer == "智好生活"
+    light = next(d for d in devices if d["type"] == "light")
+    switch_dev = next(
+        d for d in dev_entries
+        if d.identifiers
+        == {(DOMAIN, f"{entry.entry_id}::switch::{light['cid']}")}
+    )
+    assert switch_dev.name == f"复合开关 {light['cid']}"
+    assert switch_dev.model == "复合开关"
+    assert switch_dev.via_device_id is None
 
     # first refresh: only module 255 polled (rotation); ac1 state is known
     gw = FakeGateway.instances[-1]

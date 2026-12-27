@@ -87,6 +87,7 @@ FAN_MODE_TO_DP = {"low": 1, "medium": 3, "high": 5}
 FAN_DP_TO_MODE = {v: k for k, v in FAN_MODE_TO_DP.items()}
 
 HUB_MODEL = "中枢网关 HC5（KNX HTTP + Tuya 6668）"
+SWITCH_MODEL = "复合开关"
 MANUFACTURER = "智好生活"
 
 # 网关 HTTP 请求超时（秒）
@@ -102,6 +103,27 @@ def gateway_hub_identifier(entry_id: str) -> tuple[str, str]:
 def device_identifier(entry_id: str, aid: str) -> tuple[str, str]:
     """Device registry identifier of one device (aid)."""
     return (DOMAIN, f"{entry_id}_{aid}")
+
+
+def switch_identifier(entry_id: str, cid: str) -> tuple[str, str]:
+    """Device registry identifier of one physical multi-channel switch (cid)."""
+    return (DOMAIN, f"{entry_id}::switch::{cid}")
+
+
+def switch_device_name(cid: str, n_channels: int) -> str:
+    """Chinese name of a grouped switch device from its configured channel count."""
+    cn = {4: "四", 3: "三", 2: "二"}.get(int(n_channels or 0))
+    return f"{cn}路复合开关 {cid}" if cn else f"复合开关 {cid}"
+
+
+def light_channel_count(devices, cid: str) -> int:
+    """Number of configured light channels sharing one cid."""
+    return sum(
+        1
+        for dev in devices or []
+        if dev.get("type") == "light"
+        and str(dev.get("cid") or "").strip() == str(cid)
+    )
 
 
 def device_transport(dev: dict) -> str:

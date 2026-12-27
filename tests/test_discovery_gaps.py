@@ -398,14 +398,13 @@ async def test_partial_scan_adds_configured_candidate_controls_light(hass, fakes
     assert new.domain == "light"
     assert old_uid <= {e.unique_id for e in ents}       # 旧 8 个 unique_id 不变
     st = hass.states.get(new.entity_id)
-    assert st.attributes["friendly_name"] == f"灯 {SFDD_CID} · dp24"
+    assert st.attributes["friendly_name"] == f"二路复合开关 {SFDD_CID} dp24"
     dev_reg = dr.async_get(hass)
     dev = dev_reg.async_get(new.device_id)
-    assert dev.name == f"灯 {SFDD_CID} · dp24"
-    assert dev.identifiers == {(DOMAIN, f"{entry.entry_id}_light_{SFDD_CID}_24")}
-    hub = next(d for d in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
-               if d.identifiers == {(DOMAIN, f"{entry.entry_id}_gateway")})
-    assert dev.via_device_id == hub.id
+    assert dev.name == f"二路复合开关 {SFDD_CID}"
+    assert dev.identifiers == {(DOMAIN, f"{entry.entry_id}::switch::{SFDD_CID}")}
+    assert dev.model == "复合开关"
+    assert dev.via_device_id is None
     assert dev.manufacturer == "智好生活"
 
     tuya2 = FakeTuya.instances[-1]

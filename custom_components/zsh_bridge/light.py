@@ -28,6 +28,9 @@ class ZshLightEntity(ZshEntity, LightEntity):
     def __init__(self, coordinator, entry, device: dict) -> None:
         super().__init__(coordinator, entry, device)
         self._state_dp = str(device.get("state_dp") or device.get("dp") or "1")
+        # grouped switch device has several light entities → unique default suffix.
+        # entity_registry.name (user renames) still wins over _attr_name.
+        self._attr_name = f"dp{self._state_dp}"
 
     @property
     def is_on(self):

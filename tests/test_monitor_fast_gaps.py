@@ -93,6 +93,9 @@ async def test_duration_invalid_variants_custom_value_then_valid(hass, fakes, mo
     assert r["step_id"] == "monitor_start"
     assert r["description_placeholders"]["window_s"] == "30"
     assert flow_obj._monitor_window_s == 30
+    await hass.async_block_till_done()
+    r = await hass.config_entries.options.async_configure(fid)
+    assert r["step_id"] == "monitor_result"
 
 
 async def test_duration_submit_rechecks_busy_and_no_tuya(hass, fakes, monkeypatch):
@@ -395,6 +398,9 @@ async def test_monitor_again_from_error_returns_duration_default_last(
     r = await hass.config_entries.options.async_configure(fid, {"duration": "10"})
     assert r["type"] is FlowResultType.SHOW_PROGRESS
     assert r["description_placeholders"]["window_s"] == "10"
+    await hass.async_block_till_done()
+    r = await hass.config_entries.options.async_configure(fid)
+    assert r["step_id"] == "monitor_result"
 
 
 async def test_invalid_after_again_keeps_last_good_and_default(hass, fakes, monkeypatch):
@@ -419,6 +425,9 @@ async def test_invalid_after_again_keeps_last_good_and_default(hass, fakes, monk
     r = await hass.config_entries.options.async_configure(fid, {"duration": "10"})
     assert r["type"] is FlowResultType.SHOW_PROGRESS
     assert r["description_placeholders"]["window_s"] == "10"
+    await hass.async_block_till_done()
+    r = await hass.config_entries.options.async_configure(fid)
+    assert r["step_id"] == "monitor_result"
 
 
 # ---------------------------------------------------------------------------

@@ -44,7 +44,16 @@ zsh_bridge 是一个 **Home Assistant 自定义集成**（HACS 可装，`custom_
 只读取 `devices` / `gateway.poll_interval` / `tuya.poll_interval`；`mqtt.*` / `web.*` / 旧 bemfa 段忽略。
 **凭据不写在 config.yaml 里**，下一步单独填（`GW_USER` / `GW_PASS` / `GW_DEV` / `GW_LOCAL_KEY`）。
 精简样例见 [`docs/config.example.yaml`](docs/config.example.yaml)。
-配置成功后：8 台设备 + 1 个网关 hub；8 个主实体（`climate`×6、`fan`×1、`light`×1），无额外重复实体。
+配置成功后：8 台设备（7 个 KNX 设备 + 1 个复合开关设备；没有 hub 设备）；8 个主实体
+（`climate`×6、`fan`×1、`light`×1），无额外重复实体。
+
+**设备按物理模块合并**：同一 `cid` 的 2–4 个 light 通道共用一个「复合开关」设备（按通道数名
+`二路/三路/四路复合开关 <cid>`，model=`复合开关`）——当前 45 台设备在 HA 里是 **21 个设备**：
+5 空调 + 1 地暖 + 1 新风 + 10 复合开关 + 4 开合帘电机；34 个 light 实体（unique_id / entity_id 不变）
+挂在这 10 个复合开关设备下，7 个 KNX 与 4 个 curtain 设备照旧。不再有「智好生活桥」hub / via_device。
+未改名的 light 默认名是 `<复合开关名> dpNN`；用户改过的实体名、entity_id、区域、仪表盘按 entity_id 保留。
+旧 34 个灯设备 + hub 在 setup 时幂等迁移删除；用旧 light **device_id** 的设备级自动化/条件需重新指向新的
+复合开关设备（device-level 引用无法自动迁移）。
 
 ## 配置（Configure / Options）
 
@@ -87,6 +96,7 @@ zsh_bridge 是一个 **Home Assistant 自定义集成**（HACS 可装，`custom_
 | [`docs/design-scan2.md`](docs/design-scan2.md) | loadModules 补全扫描（8 灯 + 4 帘电机）设计：54 条 T 验收 |
 | [`docs/design-monitor.md`](docs/design-monitor.md) | Options「实时监测」按开关找通道设计：64 条 U 验收 |
 | [`docs/design-monitor-fast.md`](docs/design-monitor-fast.md) | 实时监测「更快看到结果」：时长可选 + 变化后 3 秒早停设计：56 条 U 验收 |
+| [`docs/design-device-grouping.md`](docs/design-device-grouping.md) | 设备与网关一致：按物理模块合并（46→21 设备）设计：50 条 U 验收 |
 | [`docs/acceptance.md`](docs/acceptance.md) | HA 集成最终验收记录（历史，基线 `fd45768`） |
 | [`docs/acceptance-discovery.md`](docs/acceptance-discovery.md) | 扫描功能最终验收记录（历史，基线 `591723e`） |
 | [`docs/acceptance-scan2.md`](docs/acceptance-scan2.md) | loadModules 补全扫描最终验收记录（54 条 T） |
@@ -114,7 +124,7 @@ zsh_bridge/                           # 仓库根（GitHub liwenjia6013/zsh_brid
 │   ├── translations/{en.json,zh-Hans.json}
 │   └── brand/{icon.png,icon@2x.png}  # HA 本地品牌图标
 ├── docs/                             # design / acceptance / test-report / config.example.yaml
-└── tests/                            # pytest + HA hass fixture（217 项）
+└── tests/                            # pytest + HA hass fixture（237 项）
     ├── conftest.py  fakes.py  pytest.ini  README.md
     └── test_*.py
 ```
@@ -122,10 +132,10 @@ zsh_bridge/                           # 仓库根（GitHub liwenjia6013/zsh_brid
 ## 测试
 
 ```bash
-# 依赖：/tmp/ha_test_venv（Python 3.14.2 + homeassistant 2026.8.3 +
+# 依赖：/tmp/ha_test_venv（Python 3.14.11（重建后）+ homeassistant 2026.8.3 +
 # pytest-homeassistant-custom-component 0.13.357 + pytest 9.0.3 + tinytuya==1.22.0）
 /tmp/ha_test_venv/bin/python -m pytest -q tests
-# 217 passed
+# 237 passed
 ```
 
 ## 已验证
@@ -150,6 +160,8 @@ zsh_bridge/                           # 仓库根（GitHub liwenjia6013/zsh_brid
 - 实时监测的 progress 观感、时长下拉在 HA 前端的样子与长结果文本（最多 20 通道 × 6 事件）的前端排版。
 - `monitor_duration` 的 `SelectSelector` 开了 `custom_value=True`（让非法值过 schema 后由 handler 回
   `invalid_duration`）；前端是否会露出自定义输入框未看。
+- 设备合并迁移真机执行（46→21 设备）：目前只在 hass fixture 里用种子 registry 测试；真实 HA 对 34 个旧灯设备
+  的 area / name_by_user 冲突、device-level 自动化受影响范围、以及重启后迁移一次到位的观感未实测。
 - HA 内置 hassfest / HACS action 校验（只有本地 pytest + hass fixture、HA API 流程）。
 - DP 语义（模式/风档值）来自 config 注释；`current_temperature` 无对应 DP，按设计保持 unknown（不是未验证）。
 

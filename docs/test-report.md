@@ -1,5 +1,7 @@
 # zsh_bridge · HA 集成测试报告（阶段汇总）
 
+> 2026-12-27 追加：设备与网关一致 · 按物理模块合并（`docs/design-device-grouping.md`，50 条 U-01…U-50）实现于 `__init__.py` 迁移 / `entity.py` / `light.py`；新增 `tests/test_device_grouping.py` 13 项 + 桥测补测 `tests/test_device_grouping_gaps.py` 7 项，旧 hub/via 断言同步；`pytest -q tests` → 237 passed。
+
 > 2026-12-24 追加：实时监测「更快看到结果」（`docs/design-monitor-fast.md`，56 条 U-65…U-120）实现于 `monitor.py` / `config_flow.py` 的 monitor 段；新增 `tests/test_monitor_fast.py` 15 项 + 桥测补测 `tests/test_monitor_fast_gaps.py` 15 项，旧 monitor 测试按新口径更新；`pytest -q tests` → 217 passed。
 
 > 2026-12-23 追加：Options「实时监测」（`docs/design-monitor.md`，64 条 U）新增 `monitor.py` + `tests/test_monitor_flow.py` 18 项与 `tests/test_monitor_gaps.py` 18 项；`pytest -q tests` → 185 passed。

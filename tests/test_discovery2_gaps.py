@@ -466,7 +466,6 @@ async def test_added_list_26_lines_and_scanned_curtain_entities(hass, fakes):
     assert set(cover_ids) == {
         f"{entry.entry_id}_curtain_{cid}" for cid in CURTAIN_CIDS
     }
-    hub = None
     for uid, e in cover_ids.items():
         aid = uid.split("_", 1)[1]
         cid = aid.removeprefix("curtain_")
@@ -484,12 +483,16 @@ async def test_added_list_26_lines_and_scanned_curtain_entities(hass, fakes):
         assert dev is not None and dev.name == f"开合帘电机 {cid}"
         assert dev.model == "窗帘" and dev.manufacturer == "智好生活"
         assert dev.identifiers == {(DOMAIN, f"{entry.entry_id}_{aid}")}
-        assert dev.via_device_id is not None
-        hub = dev_reg.async_get(dev.via_device_id)
-        assert hub is not None
-        assert hub.identifiers == {(DOMAIN, f"{entry.entry_id}_gateway")}
+        assert dev.via_device_id is None
         assert ent_reg.async_get(e.entity_id).unique_id == f"{entry.entry_id}_{aid}"
-    assert hub is not None
+    assert all(
+        d.via_device_id is None
+        for d in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
+    )
+    assert not any(
+        d.identifiers == {(DOMAIN, f"{entry.entry_id}_gateway")}
+        for d in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
+    )
 
     # 4 个新 curtain 在 reload 后可控（state_dp=1 的 open/close/stop）
     rt = entry.runtime_data

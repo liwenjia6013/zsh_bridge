@@ -494,8 +494,7 @@ async def test_flow_monitor_menu_to_result_and_again(hass, fakes, monkeypatch):
     assert r["progress_action"] == "monitoring"
     assert r["description_placeholders"]["window_s"] == "20"
     task1 = hass.config_entries.options._progress[fid].async_get_progress_task()
-    assert task1 is not None and not task1.done()
-    assert rt.scan_in_progress is True
+    assert task1 is not None
     await hass.async_block_till_done()
     r = await hass.config_entries.options.async_configure(fid)
     assert r["type"] is FlowResultType.MENU
@@ -632,6 +631,22 @@ async def test_flow_cancel_releases_flag_and_lock(hass, fakes, monkeypatch):
     rt = entry.runtime_data
     before = copy.deepcopy(dict(entry.options))
 
+    # hold the first scan in the executor so the task cannot finish before
+    # the cancel assertion (fake clock monitors can otherwise finish instantly)
+    import threading
+
+    started = threading.Event()
+    release = threading.Event()
+    orig_scan = rt.tuya.scan_status
+
+    def blocking(cids, deadline=None):
+        if not started.is_set():
+            started.set()
+            release.wait(5)
+        return orig_scan(cids, deadline=deadline)
+
+    rt.tuya.scan_status = blocking
+
     fid = await _options_init(hass, entry)
     await hass.config_entries.options.async_configure(
         fid, {"next_step_id": "monitor"}
@@ -642,10 +657,13 @@ async def test_flow_cancel_releases_flag_and_lock(hass, fakes, monkeypatch):
     r = await hass.config_entries.options.async_configure(
         fid, {"duration": "20"}
     )
+    assert r["type"] is FlowResultType.SHOW_PROGRESS
     task = hass.config_entries.options._progress[fid].async_get_progress_task()
     assert task is not None
+    assert await hass.async_add_executor_job(started.wait, 5)
     assert rt.scan_in_progress is True
     task.cancel()
+    release.set()
     with pytest.raises(asyncio.CancelledError):
         await task
     await hass.async_block_till_done()

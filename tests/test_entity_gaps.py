@@ -380,16 +380,20 @@ async def test_device_and_entity_registry_details(hass, fakes):
     for dev in DEVICES:
         ent = by_aid[dev["aid"]]
         st = hass.states.get(ent.entity_id)
-        assert st.attributes["friendly_name"] == dev["name"]
         de = dev_reg.async_get(ent.device_id)
-        assert de.name == dev["name"]
         assert de.manufacturer == "智好生活"
-        assert de.model == TYPE_LABELS[dev["type"]]
         assert de.sw_version == "1.0.0"
-        hub = dev_reg.async_get(de.via_device_id)
-        assert hub is not None
-        assert hub.identifiers == {(DOMAIN, f"{entry.entry_id}_gateway")}
-        assert hub.sw_version == "1.0.0"
+        assert de.via_device_id is None
+        if dev["type"] == "light":
+            assert de.name == f"复合开关 {dev['cid']}"
+            assert de.model == "复合开关"
+            assert st.attributes["friendly_name"] == (
+                f"复合开关 {dev['cid']} dp{dev['state_dp']}"
+            )
+        else:
+            assert st.attributes["friendly_name"] == dev["name"]
+            assert de.name == dev["name"]
+            assert de.model == TYPE_LABELS[dev["type"]]
 
 
 async def test_rename_device_via_options_updates_friendly_name_only(hass, fakes):
