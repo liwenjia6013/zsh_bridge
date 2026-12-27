@@ -189,3 +189,19 @@ $ 3× pytest -q tests/test_discovery2_gaps.py::test_new_four_way_same_cid_warnin
 237 项 pytest 全绿（15.74s）；46→21 设备合并、34 light → 10 复合开关、无 hub/via、unique_id/entity_id/用户改名不变、
 sfdd_deng 按 cid、area/name/labels 继承、硬门删除、via→hub 顺序、失败续跑、只读/38 通道不变均有断言。
 无 bemfa/paho、无新依赖、未改旧设计、未 commit / 未 push。遗留 P3 不阻断；§6 未验证项如实保留。
+
+---
+
+## 8. 真机验证（Chief，2026-12-27）
+
+- 提交 `b6441e9` 已 push origin/main；HACS 更新到 `b6441e9`（带 version 参数被 HACS 拒，改不传 version 的下载成功）；HA 重启 14s 后 RUNNING。
+- device registry（该 config entry）：**21 个** = 空调 5 + 地暖 1 + 新风 1 + **复合开关 10** + 窗帘 4；`via_device_id` 全 None，hub 设备不存在；
+  10 个 group 的 light 实体数 6×4 + 2×3 + 2×2 = 34；group identifier 为 `{entry}::switch::{cid}`。
+- 45 个 zsh_bridge 实体（light 34 / climate 6 / cover 4 / fan 1）都在；34 个 light 的 entity_id 集合与 (entity_id, unique_id) 集合与迁移前快照**完全一致**；
+  entity registry 的 `name` 字段 0 处变化。2 个 light 无 state（`…b12124372c_dp24/dp25`）为迁移前就 `disabled_by=user` 的旧数据，非本次回归。
+- 灯控：`light.sfdddeng` off → `light.turn_on` → on → `light.turn_off` → off（3 秒内每次生效）。
+- **真机暴露的 1 个命名冲突**：cid `a4c1389f8a38d578` 的两个旧 light 设备各有不同 `name_by_user`（书房-灯带 / 书房-吸顶灯），
+  按设计 §2.4「多值不猜」未继承 → 两灯默认显示名变 `二路复合开关 … dp24/25`。已按旧值补回 entity-level name：
+  `light.sfdddeng` → 书房-灯带、`light.deng_a4c1389f8a38d578_dp24` → 书房-吸顶灯（friendly_name 已验证）；group device 保持 canonical 名。
+  另一组 `a4c1385d4b65544f` 的 `name_by_user` 唯一，已继承为「关闭氛围灯以外的电路」。
+- 仍未验证：旧 light `device_id` 的 device-level 自动化/触发器需手工重指向（entity_id 级不受影响）、回滚、前端设备列表观感。
