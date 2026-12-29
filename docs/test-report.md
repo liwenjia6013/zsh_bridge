@@ -1,5 +1,7 @@
 # zsh_bridge · HA 集成测试报告（阶段汇总）
 
+> 2026-12-29 追加：真机 device_edit 500 修复——temp_min/temp_max 的 3 参 Any 改为 TextSelector（可被 voluptuous_serialize）；新增 `tests/test_device_schema_serialize.py` 14 项，旧测试 temp 输入改字符串；`pytest -q tests` → 275 passed。
+
 > 2026-12-29 追加：窗帘「开合反向」per-device `invert`（`docs/design-curtain-invert.md`，48 条 U-01…U-48）实现于 validators / config_flow / cover / 三份翻译；新增 `tests/test_curtain_invert.py` 15 项；桥测补 `tests/test_curtain_invert_gaps.py` 9 项；`pytest -q tests` → 261 passed。
 
 > 2026-12-27 追加：设备与网关一致 · 按物理模块合并（`docs/design-device-grouping.md`，50 条 U-01…U-50）实现于 `__init__.py` 迁移 / `entity.py` / `light.py`；新增 `tests/test_device_grouping.py` 13 项 + 桥测补测 `tests/test_device_grouping_gaps.py` 7 项，旧 hub/via 断言同步；`pytest -q tests` → 237 passed。

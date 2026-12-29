@@ -91,8 +91,8 @@ def _edit_values(dev, **changes):
             "module": dev["module"],
             "state_dp": dev["state_dp"],
             "temp_dp": dev.get("temp_dp", ""),
-            "temp_min": dev.get("temp_min", ""),
-            "temp_max": dev.get("temp_max", ""),
+            "temp_min": str(dev.get("temp_min", "")),
+            "temp_max": str(dev.get("temp_max", "")),
             "knx_yaml": v.format_knx_map(dev["knx"]),
         })
     else:
@@ -101,8 +101,8 @@ def _edit_values(dev, **changes):
             "dp": dev["dp"],
             "state_dp": dev["state_dp"],
             "temp_dp": dev.get("temp_dp", ""),
-            "temp_min": dev.get("temp_min", ""),
-            "temp_max": dev.get("temp_max", ""),
+            "temp_min": str(dev.get("temp_min", "")),
+            "temp_max": str(dev.get("temp_max", "")),
         })
     out.update(changes)
     return out

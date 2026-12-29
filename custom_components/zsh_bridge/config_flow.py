@@ -1214,6 +1214,10 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
     def _device_schema(self, dev: dict | None, transport: str) -> vol.Schema:
         fields: dict = {}
         current_type = str((dev or {}).get("type") or self._draft_type or "light")
+
+        def _temp_default(key: str) -> str:
+            value = (dev or {}).get(key)
+            return "" if value is None else str(value)
         if dev is None:
             fields[vol.Required("aid", default="")] = _text_selector()
         fields[vol.Required("name", default=(dev or {}).get("name", self._draft_name or ""))] = (
@@ -1234,17 +1238,11 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
                 _text_selector()
             )
             fields[
-                vol.Optional(
-                    "temp_min",
-                    default=(dev or {}).get("temp_min", ""),
-                )
-            ] = vol.Any(int, str, None)
+                vol.Optional("temp_min", default=_temp_default("temp_min"))
+            ] = _text_selector()
             fields[
-                vol.Optional(
-                    "temp_max",
-                    default=(dev or {}).get("temp_max", ""),
-                )
-            ] = vol.Any(int, str, None)
+                vol.Optional("temp_max", default=_temp_default("temp_max"))
+            ] = _text_selector()
             fields[
                 vol.Required(
                     "knx_yaml", default=v.format_knx_map((dev or {}).get("knx") or {})
@@ -1262,12 +1260,12 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
             fields[vol.Optional("temp_dp", default=str((dev or {}).get("temp_dp") or ""))] = (
                 _text_selector()
             )
-            fields[vol.Optional("temp_min", default=(dev or {}).get("temp_min", ""))] = vol.Any(
-                int, str, None
-            )
-            fields[vol.Optional("temp_max", default=(dev or {}).get("temp_max", ""))] = vol.Any(
-                int, str, None
-            )
+            fields[
+                vol.Optional("temp_min", default=_temp_default("temp_min"))
+            ] = _text_selector()
+            fields[
+                vol.Optional("temp_max", default=_temp_default("temp_max"))
+            ] = _text_selector()
         if current_type == "curtain":
             # 仅窗帘显示「开合反向」；非 curtain 的 schema 里完全没有这个字段。
             fields[

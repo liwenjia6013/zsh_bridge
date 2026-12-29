@@ -289,10 +289,10 @@ def test_invert_static_docs_counts_and_manifest():
     text = (root / "docs" / "design-curtain-invert.md").read_text()
     assert len(re.findall(r"^- \[ \] \*\*U-", text, re.M)) == 48
     readme = (root / "README.md").read_text()
-    assert "261" in readme
+    assert "275" in readme
     assert "开合反向" in readme
     t = (root / "tests" / "README.md").read_text()
-    assert "261" in t and "curtain_invert" in t
+    assert "275" in t and "curtain_invert" in t
     design = (root / "docs" / "design.md").read_text()
     assert "invert" in design and "开合反向" in design
     man = json.loads((comp / "manifest.json").read_text())

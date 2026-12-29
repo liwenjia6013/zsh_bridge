@@ -83,8 +83,8 @@ def _edit_values(dev, **changes):
             "module": dev["module"],
             "state_dp": dev["state_dp"],
             "temp_dp": dev.get("temp_dp", ""),
-            "temp_min": dev.get("temp_min", ""),
-            "temp_max": dev.get("temp_max", ""),
+            "temp_min": str(dev.get("temp_min", "")),
+            "temp_max": str(dev.get("temp_max", "")),
             "knx_yaml": v.format_knx_map(dev["knx"]),
         })
     else:
@@ -93,8 +93,8 @@ def _edit_values(dev, **changes):
             "dp": dev["dp"],
             "state_dp": dev["state_dp"],
             "temp_dp": dev.get("temp_dp", ""),
-            "temp_min": dev.get("temp_min", ""),
-            "temp_max": dev.get("temp_max", ""),
+            "temp_min": str(dev.get("temp_min", "")),
+            "temp_max": str(dev.get("temp_max", "")),
         })
     out.update(changes)
     return out
@@ -145,7 +145,7 @@ async def test_add_knx_device_via_options(hass, entry):
         {
             "aid": "ac6", "name": "新空调", "type": "ac", "transport": "knx",
             "module": "263", "state_dp": "1", "temp_dp": "2",
-            "temp_min": 16, "temp_max": 32,
+            "temp_min": "16", "temp_max": "32",
             "knx_yaml": '"1": {addr: "12/5/0", type: 0}\n'
                         '"2": {addr: "12/5/1", type: 2}',
             "delete_device": False,
@@ -175,7 +175,7 @@ async def test_knx_validation_errors_in_options(hass, entry):
         ({"knx_yaml": '1: {addr: "12/1/0", type: 0}\n"1": {addr: "12/1/1", type: 0}'},
          "knx_yaml", "duplicate_dp"),
         ({"temp_dp": "9"}, "temp_dp", "temp_dp_not_in_knx"),
-        ({"temp_min": 40, "temp_max": 30}, "temp_min", "temp_range"),
+        ({"temp_min": "40", "temp_max": "30"}, "temp_min", "temp_range"),
         ({"module": ""}, "module", "missing_module"),
         ({"name": "x" * 65}, "name", "name_too_long"),
         ({"state_dp": "9"}, "state_dp", "state_dp_not_in_knx"),

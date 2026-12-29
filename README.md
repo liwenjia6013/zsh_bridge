@@ -129,7 +129,7 @@ zsh_bridge/                           # 仓库根（GitHub liwenjia6013/zsh_brid
 │   ├── translations/{en.json,zh-Hans.json}
 │   └── brand/{icon.png,icon@2x.png}  # HA 本地品牌图标
 ├── docs/                             # design / acceptance / test-report / config.example.yaml
-└── tests/                            # pytest + HA hass fixture（261 项）
+└── tests/                            # pytest + HA hass fixture（275 项）
     ├── conftest.py  fakes.py  pytest.ini  README.md
     └── test_*.py
 ```
@@ -140,7 +140,7 @@ zsh_bridge/                           # 仓库根（GitHub liwenjia6013/zsh_brid
 # 依赖：/tmp/ha_test_venv（Python 3.14.11（重建后）+ homeassistant 2026.8.3 +
 # pytest-homeassistant-custom-component 0.13.357 + pytest 9.0.3 + tinytuya==1.22.0）
 /tmp/ha_test_venv/bin/python -m pytest -q tests
-# 261 passed
+# 275 passed
 ```
 
 ## 已验证

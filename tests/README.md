@@ -8,6 +8,7 @@ pytest 9.0.3 · habluetooth 6.26.5；`tinytuya==1.22.0`）
 
 ```bash
 /tmp/ha_test_venv/bin/python -m pytest -q tests
+# device_edit schema 可序列化修复后：275 passed（261 + tests/test_device_schema_serialize.py 14）
 # 阶段 3 桥测补测后：261 passed（252 + 桥测 curtain invert gaps 9）
 # 窗帘 invert 后：252 passed（237 + tests/test_curtain_invert.py 15）
 # 阶段 3 桥测补测后：237 passed（230 + 桥测 device grouping gaps 7）
@@ -264,3 +265,20 @@ untick 后 open_cover 回发 "open"；文档 48 U / 252 计数 / design.md 开�
 
 **结果**：9 passed；全量 `261 passed in 16.05s`（0 failed；本轮未发现缺陷 P0/P1/P2=0）。
 报告：`docs/test-report-curtain-invert.md`。桥测只改 `tests/` 与报告；未改产品代码、未 commit/push。
+
+
+## 设备表单 500 修复：device_edit schema 可被 voluptuous_serialize 序列化
+
+新增 `tests/test_device_schema_serialize.py`（14 项）。真机 bug：`_device_schema` 的 temp_min/temp_max 用
+`vol.Any(int, str, None)`（3 参 Any），HA HTTP 层 `voluptuous_serialize.convert` 抛
+`ValueError: Unable to convert schema: Any(...)` → 整个 device_edit 表单 500（invert 复选框也点不到）。
+- 修复：两个分支（KNX / tuya）改用 `_text_selector()`（TextSelector），default 为字符串
+  （None→""，保留 0→"0"，int→str）；validators._as_int 仍接受 "26" → int，`temp_range` 语义不变。
+- 测试：5 类型 × 2 传输的 `_device_schema` 全部 `voluptuous_serialize.convert(..., custom_serializer=cv.custom_serializer)`
+  不抛且可 json.dumps；curtain 的序列化结果有 invert（boolean，default False），非 curtain 没有；
+  新建设备 / temp 0 或 None 的 default 也是字符串；真实 Options flow 的 device_edit data_schema 可序列化；
+  `temp_min="26"` / `temp_max="32"` 保存为 int 26/32，`"40"/"30"` 仍回 `temp_range`。
+- 旧测试里提交 temp_min/max 的 int 改成 str（TextSelector 只收字符串）：`test_entity_gaps` / `test_options_flow` /
+  `test_options_gaps` 的 `_edit_values` 助手与两处显式 int（16/32、40/30）。校验语义未改。
+
+**结果**：`/tmp/ha_test_venv/bin/python -m pytest -q tests` → **275 passed in 15.63s**。
