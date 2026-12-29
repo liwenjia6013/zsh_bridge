@@ -400,6 +400,13 @@ HA 的标准服务已经覆盖控制（`climate.*` / `fan.*` / `light.*` / `cove
 4. **完成 / 取消**（`close`）
 
 - 每次修改提交完成后回到这个菜单（HA OptionsFlow 可循环）；HA 的「完成」关闭流程后入口更新选项并触发 reload。
+- **后续追加注（不改上面 4 项与 118 条旧编号）**：后续迭代在 `params` / `devices` 后依次加了
+  `scan`（`docs/design-discovery.md`）、`monitor`（`docs/design-monitor*.md`）与 `homekit_sync`
+  （`docs/design-homekit-sync.md`）。当前实际菜单是 6 个工作项 + 完成：
+  `params / devices / scan / monitor / homekit_sync / yaml / close`。`homekit_sync` 只读/只改
+  HomeKit config entry 的 `options.filter`（`include_entities` / `exclude_entities` 的 zsh 实体条目，
+  不改 `include_domains`、不动美的排除项、不给 zsh 加新存储字段）；`docs/design-homekit-sync.md` 的
+  U-01…U-50 是这一页的逐条验收。
 - **不需要 reconfigure flow** 来改设备/轮询；只有网络凭据用「重新配置」。**不需要** HA 重启。
 - Options 与 Config Flow 用同一批 validator（同一套中文错误文案），不复制两套校验。
 - **2026.8.3 OptionsFlow 实现约束**：step 里用 `self.config_entry`（不要自定义 `__init__` 存 entry）；可用 2026.8.3 的 `OptionsFlowWithReload`（`config_entries.py:4045`），`async_create_entry` 后自动 reload；**用了它就不要再挂 config-entry update listener**（二选一）。菜单 / 动态表单 / voluptuous 校验在 2026.8.3 可用。

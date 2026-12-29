@@ -8,6 +8,8 @@ pytest 9.0.3 · habluetooth 6.26.5；`tinytuya==1.22.0`）
 
 ```bash
 /tmp/ha_test_venv/bin/python -m pytest -q tests
+# 阶段 3 桥测补测 + U-27 修复后：308 passed（292 + tests/test_homekit_sync_gaps.py 16）
+# HomeKit 同步后：292 passed（275 + tests/test_homekit_sync.py 17）
 # device_edit schema 可序列化修复后：275 passed（261 + tests/test_device_schema_serialize.py 14）
 # 阶段 3 桥测补测后：261 passed（252 + 桥测 curtain invert gaps 9）
 # 窗帘 invert 后：252 passed（237 + tests/test_curtain_invert.py 15）
@@ -32,7 +34,7 @@ pytest 9.0.3 · habluetooth 6.26.5；`tinytuya==1.22.0`）
 | `test_validators.py` | config.example 8 台设备规范化；`parse_import_yaml`（正常 / invalid_yaml / invalid_import / invalid_devices / 忽略 mqtt+web）；导出→导入往返；KNX YAML 往返 + 非法 addr/type/DP/重复 DP；轮询边界 2–3600；host 校验；state_dp/temp 校验；同 cid warning 不阻断 |
 | `test_config_flow.py` | user 菜单；手动 flow 全程（invalid_host 不发请求 / cannot_connect / invalid_auth / tuya 缺字段 / confirm / create_entry）；同 host abort already_configured；粘贴导入（摘要、host 预填、8 devices/8/20、无 bemfa 字段）；三类导入错误保输入；读 `/config/zsh_bridge_import.yaml`；reconfigure（host 只读占位、错误不写入、成功更新 data 保留 options）；reauth 只问密码；所有用到的 error key 在 zh/en 翻译中存在 |
 | `test_setup_entities.py` | 8 台设备 setup：6 climate / 1 fan / 1 light；device registry 9 条（8 + hub）via_device；unique_id；首次刷新只查 module 255；ac1 状态来自 dp；`climate.set_temperature` → `controlKnx(12/4/0,2,27)`；set_hvac_mode / set_fan_mode / 越界温度不请求；6 次 refresh 轮完 7 个 module 再回 255；fan preset → dp102；dinuan；light → set_dp `25`；unload 关 session；UpdateFailed → unavailable → 恢复；首次刷新失败 → SETUP_RETRY（ConfigEntryNotReady）；只有 Tuya 设备时无 KNX coordinator；cover open/close/stop + device_class；auth 失败触发 reauth flow；写命令失败抛 HomeAssistantError 不改状态 |
-| `test_options_flow.py` | init 菜单 6 项（含 scan / monitor）；params 校验 + 保存后 reload 生效（间隔 11/25）；设备表选择器 + 新增 Tuya 设备（重复 aid / 坏 dp 报错 → 成功 → reload → 新实体）；编辑 ac1（坏 addr / state_dp 不在映射报错 → 改名成功）；删除设备确认 → 实体从注册表消失；YAML 导出（无凭据、字段只 devices+2 参数）→ 改轮询导入 → 摘要 → 确认；非法 YAML 留表单；切换传输确认（取消 / 确认后清空旧侧字段再填 KNX）；close 不改 options |
+| `test_options_flow.py` | init 菜单 7 项（6 工作项 + close，含 scan / monitor / homekit_sync）；params 校验 + 保存后 reload 生效（间隔 11/25）；设备表选择器 + 新增 Tuya 设备（重复 aid / 坏 dp 报错 → 成功 → reload → 新实体）；编辑 ac1（坏 addr / state_dp 不在映射报错 → 改名成功）；删除设备确认 → 实体从注册表消失；YAML 导出（无凭据、字段只 devices+2 参数）→ 改轮询导入 → 摘要 → 确认；非法 YAML 留表单；切换传输确认（取消 / 确认后清空旧侧字段再填 KNX）；close 不改 options |
 
 ## 未覆盖（如实）
 
@@ -282,3 +284,44 @@ untick 后 open_cover 回发 "open"；文档 48 U / 252 计数 / design.md 开�
   `test_options_gaps` 的 `_edit_values` 助手与两处显式 int（16/32、40/30）。校验语义未改。
 
 **结果**：`/tmp/ha_test_venv/bin/python -m pytest -q tests` → **275 passed in 15.63s**。
+
+
+
+## Options「HomeKit 同步」清单（docs/design-homekit-sync.md）
+
+新增 `tests/test_homekit_sync.py`（17 项）：
+- 45 实体 / 19 disabled / 1 hidden → 26 selectable、默认 25；label `domain · 名称 · entity_id`、hidden 标 `(hidden)`；
+  `SelectSelector` multiple/list/sort=False；`select_all` 默认 False；计数占位符 45/25/19/1/26 + 19 名 disabled 名单。
+- 默认提交 → 给 hidden 写 exclude_entities（include_domains、13 个美的排除项不变）；再次打开提交相同选择 →
+  listener 不再触发（幂等，filter 逐字相同）；取消一个 light → 加 exclude、其它 filter key / entity_config 不动；
+  hidden 勾上 → include_entities 显式放行，取消 → 从 include 移除并加 exclude；域不在 include_domains →
+  默认不勾、label 带 `(domain not included)`、勾上只写 include_entities；`select_all=True` → 26 个全选（含 hidden、
+  不含 disabled，忽略 sync_entities）；空选择合法 → 26 个可勾选 effective 全 false；
+  未知 entity_id / disabled entity_id → 同表单 `errors.sync_entities=invalid_selection`、suggested_value 保留、不写。
+- 找桥：无 → `homekit_sync_missing`；2 个 bridge 用「filter 放行 zsh 实体」唯一匹配，仍多个 → `homekit_sync_multiple`；
+  state 非 LOADED / filter 非 dict → `homekit_sync_error`；filter 缺失 `{}` → 全 45 个默认选中且提交不写 filter；
+  提交重读最新 HomeKit filter（native UI 改动保留）；`async_update_entry` 抛异常 → error step、filter/options 不变；
+  成功 → update listener 恰好 1 次、无手动 async_reload / async_schedule_reload；45 条 entity_id/unique_id/device_id 不变。
+- 三份翻译 key/placeholder 对齐（hidden_tag / domain_missing_tag / 4 个新 step / homekit_filter_invalid）；
+   旧 init 菜单断言按新事实加 `homekit_sync`（6 工作项 + close）；中文语言下 hidden/域未包含标签与 disabled_list 的「、」分隔。
+
+**结果**：`/tmp/ha_test_venv/bin/python -m pytest -q tests` → **292 passed in 20.39s**。
+
+
+## 桥测独立补测·HomeKit 同步清单（阶段 3，16 项）
+
+新增 `tests/test_homekit_sync_gaps.py`（16 项）：
+- 默认 25 构成 14 light/6 climate/4 cover/1 fan；entity_category(默认不算 in，勾选→include)；state 缺失不算 in；
+  area 排序（entity area 与 device area 兜底）；disabled zsh / 其它集成 filter 条目原样保留；
+  勾回 exclude → 移出 exclude 不乱加 include；取消 include_entities → 移出 include + 加 exclude；
+  空 filter 取消一盏只写 `{"exclude_entities":[eid]}`；外部改 filter 后重开按最新（34 light）；
+  accessory 模式忽略/缺 mode 默认 bridge；坏 filter 变体 → error 不写；非字符串 invalid + select_all 优先；
+  homekit update 只 1 次、zsh options/data deep-equal、不 schedule zsh reload、同选择第二次 0 update；
+  open/abort 只读；HomeKit 表单 `voluptuous_serialize` + json.dumps（含 invalid 重显、自定义 SelectSelector 子类）。
+- **U-27 边界已修（桥栈，2026-12-29）**：原来单字符串 `include_entities` 被按字符迭代，默认提交报 `Entity ID l`。
+  现在打开/提交读 filter 时校验 6 个已知 list key（`include_domains` / `include_entities` / `include_entity_globs` /
+  `exclude_domains` / `exclude_entities` / `exclude_entity_globs`）：缺省可，存在则必须是 list（None 也不算），
+  否则 `homekit_sync_error`、不写。`test_string_include_entities_filter_is_rejected_or_saved_cleanly` 已转绿。
+
+**结果**：修复后 `tests/test_homekit_sync_gaps.py` → 16 passed；全量 **`308 passed in 19.80s`**（292 + 16）。
+报告：`docs/test-report-homekit-sync.md`。桥测只改 `tests/` 与报告；未改产品代码、未 commit/push。

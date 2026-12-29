@@ -531,13 +531,13 @@ async def test_flow_monitor_menu_to_result_and_again(hass, fakes, monkeypatch):
     assert r["step_id"] == "monitor_result"
     assert dict(entry.options) == before
 
-    # init returns to the options menu (now 5 work items + close)
+    # init returns to the options menu (now 6 work items + close)
     r = await hass.config_entries.options.async_configure(
         fid, {"next_step_id": "init"}
     )
     assert r["type"] is FlowResultType.MENU and r["step_id"] == "init"
     assert list(r["menu_options"]) == [
-        "params", "devices", "scan", "monitor", "yaml", "close"
+        "params", "devices", "scan", "monitor", "homekit_sync", "yaml", "close"
     ]
 
 

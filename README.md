@@ -86,7 +86,19 @@ zsh_bridge 是一个 **Home Assistant 自定义集成**（HACS 可装，`custom_
    - 类型 label 只调 1 次 `loadModules`（不重试）取，失败回退当前设备名并在结果里给 issue；不猜房间。
    - 另有 `monitor_busy` / `monitor_no_tuya` / `monitor_no_channels` / `monitor_error` 状态；
      缺值不当「关」，部分轮询失败给 issue；`monitor_again` 回到时长表单（默认上次选的时长），时长只在 flow 内存、不写 options。
-5. **从 config.yaml 导入 / 导出**：先摘要后确认（整体替换）；导出 YAML 只含 `devices` + 2 个轮询参数，不含凭据。
+5. **HomeKit 同步**：一页清单把 zsh_bridge 实体逐个列出来、勾选是否同步到 Apple「家庭」App。
+   - 当前 45 个实体里 19 个已禁用（不列可勾，只在说明里列数量+名单；请先在 HA 实体设置里启用）→
+     可勾选 26 个（含 1 个标「已隐藏」的）；**默认勾选 25 个** = 现在 HomeKit 桥 filter 实际放行的。
+   - 状态唯一真源 = HomeKit config entry 的 `options.filter`（用 HA 的 `EntityFilter` 判定）；不给
+     zsh_bridge 加新存储字段。保存只改 filter 里 zsh_bridge 可勾选实体的
+     `include_entities` / `exclude_entities`：**不改 `include_domains`**、不动其它集成（13 个美的）的排除项、
+     不改设备表 / 轮询 / `entity_id` / `unique_id`。
+   - 勾一个域未包含的实体 → 写 `include_entities`（不改 `include_domains`）；取消 → 写 `exclude_entities`。
+     勾那盏已隐藏的灯会写 `include_entities` 显式放行。`全选` 含 hidden、不含 disabled。
+   - 保存后由 HomeKit 自己的 update listener 重载桥（可能短暂断开几秒）；HA 自带 HomeKit options 里改过筛选，
+     回来这里会按最新 filter 重新算。找不到桥 / 多个桥 / 未加载 / filter 非法 → 只提示不写。
+     详见 `docs/design-homekit-sync.md`。
+6. **从 config.yaml 导入 / 导出**：先摘要后确认（整体替换）；导出 YAML 只含 `devices` + 2 个轮询参数，不含凭据。
 
 凭据修改走集成条目 `⋯` → **重新配置**（host 只读；要换网关地址：导出 YAML → 删除集成 → 新 host
 重新添加 → 导入）或 **重新验证**（只问密码）。
@@ -102,6 +114,7 @@ zsh_bridge 是一个 **Home Assistant 自定义集成**（HACS 可装，`custom_
 | [`docs/design-monitor-fast.md`](docs/design-monitor-fast.md) | 实时监测「更快看到结果」：时长可选 + 变化后 3 秒早停设计：56 条 U 验收 |
 | [`docs/design-device-grouping.md`](docs/design-device-grouping.md) | 设备与网关一致：按物理模块合并（46→21 设备）设计：50 条 U 验收 |
 | [`docs/design-curtain-invert.md`](docs/design-curtain-invert.md) | 窗帘「开合反向」per-device invert 选项设计：48 条 U 验收 |
+| [`docs/design-homekit-sync.md`](docs/design-homekit-sync.md) | Options「HomeKit 同步」清单设计：50 条 U 验收 |
 | [`docs/acceptance.md`](docs/acceptance.md) | HA 集成最终验收记录（历史，基线 `fd45768`） |
 | [`docs/acceptance-discovery.md`](docs/acceptance-discovery.md) | 扫描功能最终验收记录（历史，基线 `591723e`） |
 | [`docs/acceptance-scan2.md`](docs/acceptance-scan2.md) | loadModules 补全扫描最终验收记录（54 条 T） |
@@ -129,7 +142,7 @@ zsh_bridge/                           # 仓库根（GitHub liwenjia6013/zsh_brid
 │   ├── translations/{en.json,zh-Hans.json}
 │   └── brand/{icon.png,icon@2x.png}  # HA 本地品牌图标
 ├── docs/                             # design / acceptance / test-report / config.example.yaml
-└── tests/                            # pytest + HA hass fixture（275 项）
+└── tests/                            # pytest + HA hass fixture（308 项）
     ├── conftest.py  fakes.py  pytest.ini  README.md
     └── test_*.py
 ```
@@ -140,7 +153,7 @@ zsh_bridge/                           # 仓库根（GitHub liwenjia6013/zsh_brid
 # 依赖：/tmp/ha_test_venv（Python 3.14.11（重建后）+ homeassistant 2026.8.3 +
 # pytest-homeassistant-custom-component 0.13.357 + pytest 9.0.3 + tinytuya==1.22.0）
 /tmp/ha_test_venv/bin/python -m pytest -q tests
-# 275 passed
+# 308 passed
 ```
 
 ## 已验证
@@ -167,6 +180,8 @@ zsh_bridge/                           # 仓库根（GitHub liwenjia6013/zsh_brid
   `invalid_duration`）；前端是否会露出自定义输入框未看。
 - 设备合并迁移真机执行（46→21 设备）：目前只在 hass fixture 里用种子 registry 测试；真实 HA 对 34 个旧灯设备
   的 area / name_by_user 冲突、device-level 自动化受影响范围、以及重启后迁移一次到位的观感未实测。
+- HomeKit 同步清单：只在 hass fixture + fake HomeKit entry 验证；真机 HomeKit 桥 reload / 配件数实际变化、
+  hidden 的 `include_entities` 显式放行是否真进「家庭」、与 HA 自带 HomeKit options 改动的实时联动未实测。
 - HA 内置 hassfest / HACS action 校验（只有本地 pytest + hass fixture、HA API 流程）。
 - DP 语义（模式/风档值）来自 config 注释；`current_temperature` 无对应 DP，按设计保持 unknown（不是未验证）。
 

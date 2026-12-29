@@ -110,6 +110,7 @@
           "devices": "设备表",
           "scan": "扫描网关设备",
           "monitor": "实时监测（按开关找通道）",
+          "homekit_sync": "HomeKit 同步",
           "yaml": "从 config.yaml 导入 / 导出",
           "close": "完成 / 取消"
         }
@@ -305,6 +306,37 @@
         "data": {
           "duration": "监测时长"
         }
+      },
+      "homekit_sync": {
+        "title": "HomeKit 同步",
+        "description": "HomeKit 桥：{hk_title}\n\nzsh_bridge 共 {total} 个实体。现在 HomeKit 里的 {synced} 个默认已勾；已禁用 {disabled} 个（不列入可选项，HomeKit 不会出现）；已隐藏 {hidden} 个（在列表里，勾上会显式加入 HomeKit）。可勾选 {selectable} 个。\n\n勾上 = 希望它在 Apple「家庭」App 出现。只改 HomeKit 桥 filter 里 zsh_bridge 实体的 include_entities / exclude_entities：不改 include_domains，不动其它集成（如美的）的排除项，也不改 zsh_bridge 的设备表 / 轮询。本页不改实体的 entity_id / unique_id。\n若某类型不在 HomeKit 的 include_domains 里，勾上会写 include_entities（不改你的 include_domains）。\n\n保存后 HomeKit 桥会重建配件（可能有几秒断开）。HA 自带 HomeKit 选项里改了筛选，回来这里会按最新 filter 重新显示。\n\n已禁用（不列入可勾；请先在 HA 实体设置里启用，再回来）：{disabled_list}",
+        "data": {
+          "sync_entities": "要同步到 HomeKit 的实体",
+          "select_all": "全选：同步所有可选项（含已隐藏的；不含已禁用的）"
+        },
+        "hidden_tag": "（已隐藏）",
+        "domain_missing_tag": "（域未包含）"
+      },
+      "homekit_sync_missing": {
+        "title": "没有找到 HomeKit 桥",
+        "description": "没有找到 HomeKit 桥。请先在 设置 → 设备与服务 添加 HomeKit 桥（HASS Bridge）；本页只调已存在的桥的筛选。",
+        "menu_options": {
+          "init": "返回 Options 菜单"
+        }
+      },
+      "homekit_sync_multiple": {
+        "title": "找到多个 HomeKit 桥",
+        "description": "找到多个 HomeKit 桥（{titles}）。请先在 HA 的 HomeKit 配置里确认；本页不猜。",
+        "menu_options": {
+          "init": "返回 Options 菜单"
+        }
+      },
+      "homekit_sync_error": {
+        "title": "HomeKit 同步失败",
+        "description": "读取或更新 HomeKit 桥配置失败：{error}。本次没有改动。",
+        "menu_options": {
+          "init": "返回 Options 菜单"
+        }
       }
     },
     "error": {
@@ -335,7 +367,8 @@
       "no_selection": "请至少选择一个通道，或勾选「全选」。",
       "invalid_selection": "所选通道已失效，请重新扫描后再选。",
       "stale_selection": "设备表刚刚变化：所选的通道里有的已被添加，已刷新可选列表，请重新确认。",
-      "invalid_duration": "监测时长只能是 10 / 20 / 30 / 60 秒。"
+      "invalid_duration": "监测时长只能是 10 / 20 / 30 / 60 秒。",
+      "homekit_filter_invalid": "HomeKit 的筛选（filter）结构无效。请先在 HA 的 HomeKit 选项里修正；本次没有改动。"
     },
     "progress": {
       "scanning": "正在扫描网关的 Zigbee 子设备… 读取 loadModules 的 Zigbee 名单（失败会重试）与在线设备列表（失败会重试），再逐个 cid 读 dps，最多约 60 秒。",

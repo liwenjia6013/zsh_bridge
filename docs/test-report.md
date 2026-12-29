@@ -1,5 +1,9 @@
 # zsh_bridge · HA 集成测试报告（阶段汇总）
 
+> 2026-12-29 追加：Options「HomeKit 同步」清单（`docs/design-homekit-sync.md`，50 条 U）实现于 config_flow.py + 三份翻译；新增 `tests/test_homekit_sync.py` 17 项；旧 init 菜单断言同步加 `homekit_sync`；`pytest -q tests` → 292 passed（275 + 17）。
+
+> 2026-12-29 追加：桥测补测 `tests/test_homekit_sync_gaps.py` 16 项，发现 U-27 的 P2（单字符串 include_entities）并已由桥栈修复（读 filter 时 6 个 list key 严格为 list，非法 → homekit_sync_error 不写）；全量 `pytest -q tests` → **308 passed**。
+
 > 2026-12-29 追加：真机 device_edit 500 修复——temp_min/temp_max 的 3 参 Any 改为 TextSelector（可被 voluptuous_serialize）；新增 `tests/test_device_schema_serialize.py` 14 项，旧测试 temp 输入改字符串；`pytest -q tests` → 275 passed。
 
 > 2026-12-29 追加：窗帘「开合反向」per-device `invert`（`docs/design-curtain-invert.md`，48 条 U-01…U-48）实现于 validators / config_flow / cover / 三份翻译；新增 `tests/test_curtain_invert.py` 15 项；桥测补 `tests/test_curtain_invert_gaps.py` 9 项；`pytest -q tests` → 261 passed。

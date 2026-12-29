@@ -4,17 +4,23 @@ from __future__ import annotations
 import logging
 import os
 from collections import Counter
+from copy import deepcopy
 from typing import Any
 
 import voluptuous as vol
 
 from homeassistant.config_entries import (
     ConfigEntry,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
 )
 from homeassistant.core import callback
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entityfilter import FILTER_SCHEMA
 from homeassistant.helpers.selector import (
     BooleanSelector,
     SelectOptionDict,
@@ -25,6 +31,7 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
+from homeassistant.helpers.translation import async_get_translations
 
 from . import discovery
 from . import monitor
@@ -62,6 +69,20 @@ def _password_selector() -> TextSelector:
 
 def _text_selector(multiline: bool = False) -> TextSelector:
     return TextSelector(TextSelectorConfig(multiline=multiline))
+
+
+class _HomeKitSyncSelectSelector(SelectSelector):
+    """SelectSelector that hands malformed input back to the step handler.
+
+    HA validates selector values before calling the step; U-13 still needs
+    the same form with errors.sync_entities=invalid_selection.
+    """
+
+    def __call__(self, data: Any) -> Any:
+        try:
+            return super().__call__(data)
+        except vol.Invalid:
+            return data
 
 
 def _select(options: list[tuple[str, str]]) -> SelectSelector:
@@ -460,6 +481,9 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
         self._monitor_error: str | None = None
         # 选的监测时长只存 flow 内存（不写 options）；首次默认 20 秒
         self._monitor_window_s = int(monitor.MONITOR_DEFAULT_WINDOW_S)
+        # HomeKit 同步清单的失败/多桥状态（docs/design-homekit-sync.md）
+        self._homekit_sync_error_text: str | None = None
+        self._homekit_sync_titles: str = ""
 
     # ------------------------------------------------------------------
     # helpers
@@ -484,12 +508,367 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
         return self.async_create_entry(title="", data=options)
 
     # ------------------------------------------------------------------
+    # HomeKit 同步清单（docs/design-homekit-sync.md）
+    # ------------------------------------------------------------------
+    _HOMEKIT_DOMAIN_ORDER = {"light": 0, "climate": 1, "cover": 2, "fan": 3}
+    _HOMEKIT_FILTER_LIST_KEYS = (
+        "include_domains",
+        "include_entities",
+        "include_entity_globs",
+        "exclude_domains",
+        "exclude_entities",
+        "exclude_entity_globs",
+    )
+
+    def _homekit_zsh_entries(self) -> list:
+        ent_reg = er.async_get(self.hass)
+        return [
+            e
+            for e in er.async_entries_for_config_entry(
+                ent_reg, self.config_entry.entry_id
+            )
+            if getattr(e, "platform", None) == DOMAIN
+        ]
+
+    @staticmethod
+    def _homekit_mode(entry) -> str:
+        options = getattr(entry, "options", None) or {}
+        data = getattr(entry, "data", None) or {}
+        return str(options.get("mode") or data.get("mode") or "bridge")
+
+    @classmethod
+    def _homekit_checked_filter(cls, raw: Any) -> dict:
+        """Missing filter → {}; present list keys must be real lists (U-27)."""
+        if raw is None:
+            return {}
+        if not isinstance(raw, dict):
+            raise ValueError("filter 不是对象")
+        for key in cls._HOMEKIT_FILTER_LIST_KEYS:
+            if key in raw and not isinstance(raw[key], list):
+                raise ValueError(f"filter.{key} 必须是 list")
+        return dict(raw)
+
+    @classmethod
+    def _homekit_filter_convert(cls, raw: Any):
+        return FILTER_SCHEMA(cls._homekit_checked_filter(raw))
+
+    @classmethod
+    def _homekit_raw_filter(cls, hk) -> dict:
+        raw = (getattr(hk, "options", None) or {}).get("filter")
+        return cls._homekit_checked_filter(raw)
+
+    def _homekit_bridge(self, zsh_entries):
+        """Return (bridge, error_code, titles); never hard-code an entry id."""
+        entries = [
+            e
+            for e in self.hass.config_entries.async_entries("homekit")
+            if self._homekit_mode(e) == "bridge"
+        ]
+        if not entries:
+            return None, "missing", []
+        if len(entries) == 1:
+            return entries[0], None, []
+        ids = [e.entity_id for e in zsh_entries]
+        matched = []
+        for hk in entries:
+            try:
+                ef = self._homekit_filter_convert(
+                    (getattr(hk, "options", None) or {}).get("filter")
+                )
+            except Exception:  # noqa: BLE001
+                continue
+            if any(ef(eid) for eid in ids):
+                matched.append(hk)
+        if len(matched) == 1:
+            return matched[0], None, []
+        return None, "multiple", [e.title for e in entries]
+
+    def _show_homekit_sync_error(self, text: str) -> ConfigFlowResult:
+        self._homekit_sync_error_text = text or "未知错误"
+        return self.async_show_menu(
+            step_id="homekit_sync_error",
+            menu_options=["init"],
+            description_placeholders={"error": self._homekit_sync_error_text},
+        )
+
+    def _homekit_area_name(self, ent) -> str:
+        area_id = ent.area_id
+        if not area_id and ent.device_id:
+            dev = dr.async_get(self.hass).async_get(ent.device_id)
+            if dev is not None:
+                area_id = dev.area_id
+        if not area_id:
+            return ""
+        area = ar.async_get(self.hass).async_get_area(area_id)
+        return area.name if area is not None else ""
+
+    def _homekit_entity_name(self, ent) -> str:
+        if ent.name:
+            return ent.name
+        state = self.hass.states.get(ent.entity_id)
+        if state is not None and getattr(state, "name", None):
+            return state.name
+        return ent.entity_id
+
+    def _homekit_closed_hidden(self, ent, ef) -> bool:
+        """HomeKit skips hidden/entity_category unless explicitly included."""
+        if ent.entity_category is None and ent.hidden_by is None:
+            return False
+        return not ef.explicitly_included(ent.entity_id)
+
+    def _homekit_snapshot(self, zsh_entries, ef) -> dict:
+        rows = []
+        for ent in zsh_entries:
+            eid = ent.entity_id
+            state = self.hass.states.get(eid)
+            in_now = (
+                ent.disabled_by is None
+                and state is not None
+                and bool(ef(eid))
+                and not self._homekit_closed_hidden(ent, ef)
+            )
+            rows.append(
+                {
+                    "ent": ent,
+                    "name": self._homekit_entity_name(ent),
+                    "area": self._homekit_area_name(ent),
+                    "in_now": in_now,
+                }
+            )
+        rows.sort(
+            key=lambda r: (
+                self._HOMEKIT_DOMAIN_ORDER.get(r["ent"].domain, 99),
+                r["area"],
+                r["name"],
+                r["ent"].entity_id,
+            )
+        )
+        selectable = [r for r in rows if r["ent"].disabled_by is None]
+        return {
+            "rows": rows,
+            "by_id": {r["ent"].entity_id: r["ent"] for r in rows},
+            "selectable": selectable,
+            "total": len(rows),
+            "disabled": sum(1 for r in rows if r["ent"].disabled_by is not None),
+            "hidden": sum(1 for r in rows if r["ent"].hidden_by is not None),
+            "selectable_count": len(selectable),
+            "synced": sum(1 for r in selectable if r["in_now"]),
+        }
+
+    async def _homekit_sync_labels(self, snap, ef, raw_filter) -> dict[str, str]:
+        lang = str(getattr(self.hass.config, "language", "") or "en")
+        zh = lang.lower().startswith("zh")
+        hidden_tag = "（已隐藏）" if zh else "(hidden)"
+        missing_tag = "（域未包含）" if zh else "(domain not included)"
+        try:
+            tr = await async_get_translations(self.hass, lang, "options", {DOMAIN})
+            prefix = f"component.{DOMAIN}.options.step.homekit_sync."
+            hidden_tag = tr.get(prefix + "hidden_tag") or hidden_tag
+            missing_tag = tr.get(prefix + "domain_missing_tag") or missing_tag
+        except Exception:  # noqa: BLE001 - label fallback must not break the form
+            _LOGGER.debug("读取 HomeKit 同步标签翻译失败", exc_info=True)
+        include_domains = raw_filter.get("include_domains") or []
+        labels: dict[str, str] = {}
+        for row in snap["rows"]:
+            ent = row["ent"]
+            eid = ent.entity_id
+            label = f"{ent.domain} · {row['name']} · {eid}"
+            if ent.hidden_by is not None:
+                label = f"{label} {hidden_tag}"
+            domain_missing = (
+                bool(include_domains)
+                and ent.domain not in include_domains
+                and not ef.explicitly_included(eid)
+            )
+            if domain_missing:
+                label = f"{label} {missing_tag}"
+            labels[eid] = label
+        return labels
+
+    def _homekit_sync_placeholders(self, hk, snap) -> dict[str, str]:
+        lang = str(getattr(self.hass.config, "language", "") or "en")
+        sep = "、" if lang.lower().startswith("zh") else ", "
+        disabled_names = [
+            r["name"] for r in snap["rows"] if r["ent"].disabled_by is not None
+        ]
+        disabled_list = sep.join(disabled_names)
+        if not disabled_list:
+            disabled_list = "（无）" if lang.lower().startswith("zh") else "(none)"
+        return {
+            "hk_title": str(hk.title or ""),
+            "total": str(snap["total"]),
+            "synced": str(snap["synced"]),
+            "disabled": str(snap["disabled"]),
+            "hidden": str(snap["hidden"]),
+            "selectable": str(snap["selectable_count"]),
+            "disabled_list": disabled_list,
+        }
+
+    def _homekit_sync_schema(self, snap, labels, default_ids) -> vol.Schema:
+        options = [
+            SelectOptionDict(
+                value=r["ent"].entity_id, label=labels[r["ent"].entity_id]
+            )
+            for r in snap["selectable"]
+        ]
+        return vol.Schema(
+            {
+                vol.Required(
+                    "sync_entities", default=list(default_ids)
+                ): _HomeKitSyncSelectSelector(
+                    SelectSelectorConfig(
+                        options=options,
+                        mode=SelectSelectorMode.LIST,
+                        multiple=True,
+                        sort=False,
+                        custom_value=True,
+                    )
+                ),
+                vol.Optional("select_all", default=False): BooleanSelector(),
+            }
+        )
+
+    def _homekit_target_filter(self, raw_filter, snap, wanted) -> dict:
+        """Change only zsh selectable ids in include/exclude_entities."""
+        f = deepcopy(raw_filter)
+        sel = {r["ent"].entity_id for r in snap["selectable"]}
+        for key in ("include_entities", "exclude_entities"):
+            if key in f:
+                f[key] = [x for x in f[key] if x not in sel]
+        ef = FILTER_SCHEMA(dict(f))
+        add_include: list[str] = []
+        add_exclude: list[str] = []
+        for eid in sorted(sel):
+            ent = snap["by_id"][eid]
+            base_in = bool(ef(eid)) and not self._homekit_closed_hidden(ent, ef)
+            if eid in wanted:
+                if not base_in:
+                    add_include.append(eid)
+            elif bool(ef(eid)):
+                add_exclude.append(eid)
+        if add_include:
+            f["include_entities"] = list(f.get("include_entities") or []) + add_include
+        if add_exclude:
+            f["exclude_entities"] = list(f.get("exclude_entities") or []) + add_exclude
+        final = FILTER_SCHEMA(dict(f))
+        for eid in sel:
+            ent = snap["by_id"][eid]
+            effective = bool(final(eid)) and not self._homekit_closed_hidden(ent, final)
+            if effective != (eid in wanted):
+                raise ValueError(f"HomeKit filter 校验失败：{eid}")
+        return f
+
+    async def async_step_homekit_sync(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        zsh_entries = self._homekit_zsh_entries()
+        hk, bridge_error, titles = self._homekit_bridge(zsh_entries)
+        if bridge_error == "missing":
+            return await self.async_step_homekit_sync_missing()
+        if bridge_error == "multiple":
+            sep = "、" if str(self.hass.config.language).lower().startswith("zh") else ", "
+            self._homekit_sync_titles = sep.join(str(t or "") for t in titles)
+            return await self.async_step_homekit_sync_multiple()
+        if hk is None:
+            return self._show_homekit_sync_error("未找到 HomeKit 桥")
+        if getattr(hk, "state", None) is not ConfigEntryState.LOADED:
+            return self._show_homekit_sync_error(f"HomeKit 桥「{hk.title}」未加载")
+        try:
+            raw_filter = self._homekit_raw_filter(hk)
+            ef = self._homekit_filter_convert(raw_filter)
+        except Exception as exc:  # noqa: BLE001
+            return self._show_homekit_sync_error(f"HomeKit filter 无效：{exc}")
+
+        snap = self._homekit_snapshot(zsh_entries, ef)
+        labels = await self._homekit_sync_labels(snap, ef, raw_filter)
+        placeholders = self._homekit_sync_placeholders(hk, snap)
+        default_ids = [
+            r["ent"].entity_id for r in snap["selectable"] if r["in_now"]
+        ]
+        selectable_ids = {r["ent"].entity_id for r in snap["selectable"]}
+
+        if user_input is None:
+            return self.async_show_form(
+                step_id="homekit_sync",
+                data_schema=self._homekit_sync_schema(snap, labels, default_ids),
+                description_placeholders=placeholders,
+            )
+
+        select_all = bool(user_input.get("select_all"))
+        if select_all:
+            wanted = set(selectable_ids)
+        else:
+            raw_sync = user_input.get("sync_entities", [])
+            if not isinstance(raw_sync, (list, tuple, set)):
+                invalid = True
+            else:
+                invalid = any(
+                    not isinstance(x, str) or x not in selectable_ids for x in raw_sync
+                )
+            if invalid:
+                schema = self._homekit_sync_schema(snap, labels, default_ids)
+                schema = self.add_suggested_values_to_schema(schema, user_input)
+                return self.async_show_form(
+                    step_id="homekit_sync",
+                    data_schema=schema,
+                    errors={"sync_entities": "invalid_selection"},
+                    description_placeholders=placeholders,
+                )
+            wanted = {str(x) for x in raw_sync}
+
+        try:
+            new_filter = self._homekit_target_filter(raw_filter, snap, wanted)
+            new_options = dict(getattr(hk, "options", None) or {})
+            if new_filter != raw_filter:
+                new_options["filter"] = new_filter
+                self.hass.config_entries.async_update_entry(hk, options=new_options)
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.exception("更新 HomeKit filter 失败")
+            return self._show_homekit_sync_error(str(exc) or "未知错误")
+        return self.async_create_entry(title="", data=self._options())
+
+    async def async_step_homekit_sync_missing(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        return self.async_show_menu(
+            step_id="homekit_sync_missing", menu_options=["init"]
+        )
+
+    async def async_step_homekit_sync_multiple(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        return self.async_show_menu(
+            step_id="homekit_sync_multiple",
+            menu_options=["init"],
+            description_placeholders={"titles": self._homekit_sync_titles},
+        )
+
+    async def async_step_homekit_sync_error(
+        self, user_input: dict | None = None
+    ) -> ConfigFlowResult:
+        return self.async_show_menu(
+            step_id="homekit_sync_error",
+            menu_options=["init"],
+            description_placeholders={
+                "error": self._homekit_sync_error_text or "未知错误"
+            },
+        )
+
+    # ------------------------------------------------------------------
     # 首页菜单
     # ------------------------------------------------------------------
     async def async_step_init(self, user_input: dict | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
             step_id="init",
-            menu_options=["params", "devices", "scan", "monitor", "yaml", "close"],
+            menu_options=[
+                "params",
+                "devices",
+                "scan",
+                "monitor",
+                "homekit_sync",
+                "yaml",
+                "close",
+            ],
         )
 
     async def async_step_close(self, user_input: dict | None = None) -> ConfigFlowResult:

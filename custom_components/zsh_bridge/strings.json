@@ -110,6 +110,7 @@
           "devices": "Devices",
           "scan": "Scan gateway devices",
           "monitor": "Realtime monitor (press a switch to find the channel)",
+          "homekit_sync": "HomeKit sync",
           "yaml": "Import / export config.yaml",
           "close": "Done / cancel"
         }
@@ -305,6 +306,37 @@
         "data": {
           "duration": "Monitor duration"
         }
+      },
+      "homekit_sync": {
+        "title": "HomeKit sync",
+        "description": "HomeKit bridge: {hk_title}\n\nzsh_bridge has {total} entities. The {synced} currently in HomeKit are selected by default; {disabled} are disabled (not selectable; HomeKit never shows them); {hidden} are hidden (still listed — selecting one adds it explicitly to HomeKit). {selectable} are selectable.\n\nChecked = you want it to appear in the Apple Home app. This only changes include_entities / exclude_entities for zsh_bridge entities in the HomeKit bridge filter: include_domains is unchanged, other integrations' exclusions (e.g. Midea) are untouched, and the zsh_bridge device list / polling intervals are unchanged. This page does not change any entity's entity_id / unique_id.\nIf a type is not in HomeKit's include_domains, checking it adds include_entities (your include_domains is not changed).\n\nAfter saving, the HomeKit bridge rebuilds its accessories (it may be briefly unavailable for a few seconds). If you change the filter in HA's built-in HomeKit options, this page will reflect the latest filter when you return.\n\nDisabled (not selectable; enable them in HA's entity settings first): {disabled_list}",
+        "data": {
+          "sync_entities": "Entities to sync to HomeKit",
+          "select_all": "Select all: sync every selectable entity (includes hidden ones; excludes disabled ones)"
+        },
+        "hidden_tag": "(hidden)",
+        "domain_missing_tag": "(domain not included)"
+      },
+      "homekit_sync_missing": {
+        "title": "No HomeKit bridge found",
+        "description": "No HomeKit bridge was found. Add a HomeKit bridge (HASS Bridge) in Settings → Devices & services first; this page only adjusts an existing bridge's filter.",
+        "menu_options": {
+          "init": "Back to Options menu"
+        }
+      },
+      "homekit_sync_multiple": {
+        "title": "Multiple HomeKit bridges found",
+        "description": "Multiple HomeKit bridges were found ({titles}). Confirm in HA's HomeKit settings first; this page will not guess.",
+        "menu_options": {
+          "init": "Back to Options menu"
+        }
+      },
+      "homekit_sync_error": {
+        "title": "HomeKit sync failed",
+        "description": "Failed to read or update the HomeKit bridge configuration: {error}. Nothing was changed.",
+        "menu_options": {
+          "init": "Back to Options menu"
+        }
       }
     },
     "error": {
@@ -335,7 +367,8 @@
       "no_selection": "Select at least one channel, or tick “Select all”.",
       "invalid_selection": "The selected channels are no longer valid. Scan again and re-select.",
       "stale_selection": "The device list just changed: some selected channels were already added. The selectable list has been refreshed; please confirm again.",
-      "invalid_duration": "Monitor duration must be 10 / 20 / 30 / 60 seconds."
+      "invalid_duration": "Monitor duration must be 10 / 20 / 30 / 60 seconds.",
+      "homekit_filter_invalid": "The HomeKit filter is invalid. Fix it in HA's HomeKit options first; nothing was changed."
     },
     "progress": {
       "scanning": "Scanning the gateway's Zigbee sub-devices… Reading the loadModules Zigbee list (retrying on failure) and the online device list (retrying on failure), then reading dps per cid; up to about 60 seconds.",
