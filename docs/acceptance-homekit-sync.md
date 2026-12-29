@@ -191,3 +191,16 @@ $ 5× pytest -q tests/test_discovery_flow.py::test_scan_result_then_select_chann
 最小改动 + 有效状态复核、include_domains/美的原样、listener 一次、不 reload zsh、只读/不改身份、
 缺失/多桥/未加载/非法 filter、U-27 P2 已修并复验通过；无新依赖、未改旧设计/旧 identity、未 commit/push。
 遗留 P3 不阻断；§6 未验证项如实保留。
+
+---
+
+## 8. 部署与真机验证（2026-12-29，Chief）
+
+- **部署**：`b36f1a1`（HomeKit 同步清单）→ HACS `repository/download`（不传 version）→ HA 重启（~16s）→ HACS installed_version = `b36f1a1`。
+- **真机打开清单页**（Options flow → `homekit_sync`）：菜单项存在（`params/devices/scan/monitor/homekit_sync/yaml/close`）；form `homekit_sync`：`sync_entities` 26 个可选项（15 light 含 hidden + 6 climate + 4 cover + 1 fan）、`select_all` false；default 25（14 light + 6 climate + 4 cover + 1 fan）；hidden 的 `light.deng_a4c138a31786cdc5_dp26` label 带「（已隐藏）」默认不勾。placeholders：total 45 / synced 25 / disabled 19 / hidden 1 / selectable 26 + disabled_list 19 条。
+- **真机切换验证**（临时取消 1 盏灯的同步再恢复）：
+  - 取消 `light.deng_a4c138a31786cdc5_dp25`（主卧-吸顶灯）→ submit → 200 create_entry → HomeKit diagnostics accessories **27 → 26**，`filter.exclude_entities` 多出该 eid，`include_domains` 未变。
+  - 重开清单页：default 24，该 eid 未勾（状态实时读到）。
+  - 勾回提交 → accessories **26 → 27**，该 eid 已不在 exclude_entities，恢复原来在 HomeKit 的状态。
+  - 备注：取消那一次按设计把 hidden 的 `light.deng_a4c138a31786cdc5_dp26` 写进了 `exclude_entities`（「未勾且 filter 仍放行」→ 显式排除）；恢复后仍在 exclude（本来被 hidden 挡住，效果不变，仍是不同步）。list default 仍 25。
+- **未验证**：hidden 的 `include_entities` 真机是否进「家庭」App；与 HA 自带 HomeKit options UI 的实时联动（只验证了 filter 是同一份数据）；前端 SelectSelector LIST 观感。
