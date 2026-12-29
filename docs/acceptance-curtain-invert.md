@@ -186,3 +186,19 @@ $ grep -rniE 'bemfa|paho|小爱|米家|巴法云' custom_components/zsh_bridge |
 261 项 pytest 全绿（15.98s）；per-device invert 的 normalize/UI/cover/翻译/roundtrip、type 同次改、错误重显、
 state_dp/未知 raw/stop、身份不变、38 通道与旧验收回归均有断言。无新依赖、未改旧设计、未 commit/push。
 遗留 P3 不阻断（主要是 README 252 → 261 计数回填）。
+
+---
+
+## 8. 部署与真机验证（2026-12-29，Chief）
+
+- **部署**：`470787a`（invert）→ `0fe1c15`（修 Options 设备编辑 500：temp_min/temp_max 从 `vol.Any(int,str,None)` 改 `TextSelector`，+14 序列化回归，全量 275 passed）→ HACS `repository/download`（不传 version）→ HA 重启（~16s）→ HACS installed_version = `0fe1c15`。
+- **真机 500（已修）**：Options → 设备表 → 选窗帘 → `device_edit` 曾 HTTP 500：`voluptuous_serialize.convert` 抛 `ValueError: Unable to convert schema: Any(<class 'int'>, <class 'str'>, None, msg=None)`（pre-existing，f50dffb 就有；整个设备编辑表单都打不开，invert 复选框也点不到）。修后 device_edit schema 200 且含 `invert` 字段（boolean, default false）。
+- **4 个窗帘都设 invert = true**（逐台走 Options flow：devices → device_choice → device_edit，提交 default 全量 + invert=True → 4 次 create_entry）。复查 device_edit：4 条 invert default 都是 True。
+- **真机命令验证（主卧-布帘 `cover.kai_he_lian_dian_ji_a4c1384d4d57ab50`，cid a4c1384d4d57ab50）**：
+  - 初始：state = unknown，dp1=stop（reload 后 stop 且 _last=None → unknown，符合设计）
+  - `cover.open_cover` → state = open，dp1 = **close**（反向命令）
+  - `cover.close_cover` → state = closed，dp1 = **open**
+  - `cover.stop_cover` → state = closed（保持上次），dp1 = stop
+  - 说明：HA 显示的开/关与发送的 dp1 已按 invert 映射，命令后显示与操作一致（open_cover → 显示 open）。
+- **未验证**：4 个帘里只对主卧-布帘做了真实开合命令（另 3 个只确认 invert 已保存）；无法从 HA 侧确认电机物理方向（按用户「反了」的反馈 + 反向映射推定已纠正）。
+- **按用户指示放弃**：轮询参数表单的同类 `vol.Any(int,str)` P1（未修，已 revert 相关改动；`async_step_params` 仍为旧写法）。
