@@ -152,13 +152,15 @@
           "knx_yaml": "KNX 映射（多行 YAML）",
           "cid": "Zigbee 节点 id（cid）",
           "dp": "dp",
+          "invert": "开合反向（窗帘）",
           "delete_device": "删除此设备"
         },
         "data_description": {
           "knx_yaml": "DP → 地址和 type。type：0 开关 · 1 枚举 · 2 数值。地址格式 12/1/0（段/段/段）。",
           "state_dp": "KNX：必须是映射里的 DP 键；Zigbee：默认 = dp。",
           "temp_dp": "可选；必须在 KNX 映射里。",
-          "delete_device": "勾选后进入确认步骤。"
+          "delete_device": "勾选后进入确认步骤。",
+          "invert": "勾选后：「打开」发 close、「关闭」发 open，开/关状态也反过来；「停止」不变。仅窗帘有效。"
         }
       },
       "device_transport_confirm": {

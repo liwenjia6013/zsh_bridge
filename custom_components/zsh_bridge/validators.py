@@ -320,6 +320,8 @@ def normalize_device(raw: dict, idx: int | None = None) -> tuple[dict, list[Prob
         if tf:
             obj.update(tf)
         obj["knx"] = knx
+        if typ == "curtain" and raw.get("invert") is True:
+            obj["invert"] = True
         return obj, problems
 
     cid = str(raw.get("cid") or "").strip()
@@ -344,6 +346,8 @@ def normalize_device(raw: dict, idx: int | None = None) -> tuple[dict, list[Prob
     }
     if tf:
         obj.update(tf)
+    if typ == "curtain" and raw.get("invert") is True:
+        obj["invert"] = True
     return obj, problems
 
 

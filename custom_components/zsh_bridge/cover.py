@@ -35,6 +35,8 @@ class ZshCoverEntity(ZshEntity, CoverEntity):
     def __init__(self, coordinator, entry, device: dict) -> None:
         super().__init__(coordinator, entry, device)
         self._state_dp = str(device.get("state_dp") or device.get("dp") or "1")
+        # per-device 开合反向（docs/design-curtain-invert.md）；缺省 False = 旧行为
+        self._invert = bool(device.get("invert"))
         # 最近一次确定的 open/closed 判定；"stop" 保持这个值（设计 §6.3）。
         self._last_is_closed: bool | None = None
 
@@ -44,25 +46,29 @@ class ZshCoverEntity(ZshEntity, CoverEntity):
         if raw is None:
             return None
         if isinstance(raw, bool):
-            self._last_is_closed = not raw
-            return self._last_is_closed
-        s = str(raw).strip().lower()
-        if s in ("open", "true", "1"):
-            self._last_is_closed = False
-            return False
-        if s in ("close", "closed", "false", "0"):
-            self._last_is_closed = True
-            return True
-        if s == "stop":
-            # stop 后保持最近一次状态；从未见过 open/close 时仍为 unknown。
-            return self._last_is_closed
-        return None
+            closed = not raw
+        else:
+            s = str(raw).strip().lower()
+            if s in ("open", "true", "1"):
+                closed = False
+            elif s in ("close", "closed", "false", "0"):
+                closed = True
+            elif s == "stop":
+                # stop 返回上次（已按 invert 算过的）判定；从未见过 open/close 时 unknown。
+                return self._last_is_closed
+            else:
+                return None
+        if self._invert:
+            closed = not closed
+        self._last_is_closed = closed
+        return closed
 
     async def async_open_cover(self, **kwargs) -> None:
-        await self.async_execute(self._state_dp, "open")
+        # invert：open_cover 发 close，close_cover 发 open；stop 不变
+        await self.async_execute(self._state_dp, "close" if self._invert else "open")
 
     async def async_close_cover(self, **kwargs) -> None:
-        await self.async_execute(self._state_dp, "close")
+        await self.async_execute(self._state_dp, "open" if self._invert else "close")
 
     async def async_stop_cover(self, **kwargs) -> None:
         await self.async_execute(self._state_dp, "stop")

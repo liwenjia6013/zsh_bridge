@@ -1213,6 +1213,7 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
 
     def _device_schema(self, dev: dict | None, transport: str) -> vol.Schema:
         fields: dict = {}
+        current_type = str((dev or {}).get("type") or self._draft_type or "light")
         if dev is None:
             fields[vol.Required("aid", default="")] = _text_selector()
         fields[vol.Required("name", default=(dev or {}).get("name", self._draft_name or ""))] = (
@@ -1267,6 +1268,11 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
             fields[vol.Optional("temp_max", default=(dev or {}).get("temp_max", ""))] = vol.Any(
                 int, str, None
             )
+        if current_type == "curtain":
+            # 仅窗帘显示「开合反向」；非 curtain 的 schema 里完全没有这个字段。
+            fields[
+                vol.Optional("invert", default=bool((dev or {}).get("invert")))
+            ] = BooleanSelector()
         fields[vol.Optional(_DELETE_DEVICE, default=False)] = BooleanSelector()
         return vol.Schema(fields)
 
@@ -1348,6 +1354,10 @@ class ZshBridgeOptionsFlow(OptionsFlowWithReload):
             "name": user_input.get("name"),
             "type": user_input.get("type"),
         }
+        # 只在最终 type == curtain 时把 invert 放进 raw；非 curtain 不放，
+        # normalize_device 还会再挡一道（curtain→其它同次提交会丢掉 invert）。
+        if str(raw.get("type") or "light").strip() == "curtain":
+            raw["invert"] = bool(user_input.get("invert"))
         if dev is None:
             raw["aid"] = user_input.get("aid")
         else:

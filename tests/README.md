@@ -8,6 +8,8 @@ pytest 9.0.3 · habluetooth 6.26.5；`tinytuya==1.22.0`）
 
 ```bash
 /tmp/ha_test_venv/bin/python -m pytest -q tests
+# 阶段 3 桥测补测后：261 passed（252 + 桥测 curtain invert gaps 9）
+# 窗帘 invert 后：252 passed（237 + tests/test_curtain_invert.py 15）
 # 阶段 3 桥测补测后：237 passed（230 + 桥测 device grouping gaps 7）
 # 设备合并后：230 passed（217 + tests/test_device_grouping.py 13）
 # 阶段 3 桥测补测后：217 passed（202 + 桥测 fast gaps 15）
@@ -229,3 +231,36 @@ KNX 与 curtain area/labels/identifier 不变、迁移后 45 states 存在、改
 **结果**：7 passed；全量 `237 passed in 18.83s`（0 failed；本轮未发现缺陷 P0/P1/P2=0）。
 已知背景 flake（非本轮引入）：`test_new_four_way_same_cid_warning_is_logged` teardown Lingering timer，本轮未复现。
 报告：`docs/test-report-device-grouping.md`。桥测只改 `tests/` 与报告；未改产品代码、未 commit/push。
+
+
+## 窗帘「开合反向」per-device invert（docs/design-curtain-invert.md）
+
+新增 `tests/test_curtain_invert.py`（15 项）：
+- `normalize_device`：Zigbee / KNX curtain 的 `invert: True` 保留；False / 缺省 / 非 bool 不写 key；ac / thermostat /
+  freshair / light（含 KNX）即使 raw 带 invert 也丢弃；curtain→其它自动清；`validate_devices` 同口径；
+- YAML：`export_options_yaml` 含 `invert: true` → `parse_import_yaml` → `options_from_import` roundtrip 保留；
+  旧 YAML（无 invert）roundtrip 后 devices 完全一致（不多 `invert: false`）；非 curtain 的 invert true 被静默丢弃；
+- Options 表单：仅 curtain 的 `device_edit` 有 `invert`（BooleanSelector，放 `delete_device` 前，默认 bool(dev.get("invert"))）；
+  ac/thermostat/freshair/light 无该字段；勾选保存→`invert: True`，取消→key 消失；实体 entity_id/unique_id/device_id 不变；
+  curtain→light 同次提交丢弃 invert、light→curtain 同次默认关（保存后再编辑才出现 checkbox）；校验错误重显时
+  `suggested_value` 保留勾选；新建设备按 draft type 判（默认 light → 不显示）；
+- cover：invert true `open_cover` 发 close（显示开）、`close_cover` 发 open（显示关）、`stop` 发 stop 且保持；
+  invert false 行为不变；`is_closed` 对 bool/open/close/stop/None/unknown 的全映射（先翻转再写 `_last_is_closed`，
+  stop 不二次翻）；无 position / features / device_class 不变；其它 curtain 不受影响；
+- 三份翻译 `device_edit.data.invert` / `data_description.invert` 同 key 同值且无 placeholder。
+
+**结果**：`/tmp/ha_test_venv/bin/python -m pytest -q tests` → **252 passed**（237 + 15）。
+
+
+## 桥测独立补测·窗帘 invert（阶段 3，9 项）
+
+新增 `tests/test_curtain_invert_gaps.py`（9 项），补 `docs/design-curtain-invert.md` 48 条 U 缺口：
+`_device_schema` 只看 type → KNX curtain 也有 invert（default True）、KNX ac 无；旧 45 台无 invert 加载后逐字原样
+（不补 `invert:false`、entry.data/顶层无 invert）；改名+invert 同次保存只动该条 device、其它 44 条不变、38 通道仍 38；
+state_dp="2" 时 invert 仍走 state_dp（open_cover 发 `(cid,"2","close")`）、reload 后 raw stop → 新实体 last=None → unknown；
+`normalize_tuya_value` dp1 原值映射不受 invert；未知 raw 不改写 `_last_is_closed`（之后 stop 仍用上次）；
+Options→yaml 流程导入 `invert:true`（摘要「修改 1」→ 保存 → reload closed）与再删 invert 还原；
+untick 后 open_cover 回发 "open"；文档 48 U / 252 计数 / design.md 开合反向 / manifest 静态。
+
+**结果**：9 passed；全量 `261 passed in 16.05s`（0 failed；本轮未发现缺陷 P0/P1/P2=0）。
+报告：`docs/test-report-curtain-invert.md`。桥测只改 `tests/` 与报告；未改产品代码、未 commit/push。

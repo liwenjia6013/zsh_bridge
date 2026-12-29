@@ -62,6 +62,10 @@ zsh_bridge 是一个 **Home Assistant 自定义集成**（HACS 可装，`custom_
 1. **轮询参数**：`gateway_poll_interval`（默认 8s）、`tuya_poll_interval`（默认 20s）；保存后自动 reload。
 2. **设备表**：选设备编辑 / `➕ 新增设备…`；KNX 映射是多行 YAML 文本框；可改 name / 映射 / 类型，
    **aid 创建后不可改**；删除要确认。改完自动 reload（不用重启 HA）。
+   **窗帘（curtain）** 的编辑表单另有 **「开合反向（窗帘）」** 勾选框（`invert`，默认关）：勾上后
+   `open_cover` 发 dp1=`close`、`close_cover` 发 dp1=`open`，开/关状态也反过来；`stop` 不变；
+   仅窗帘有效（非窗帘表单不显示这个字段），`invert: true` 才写进对应 device dict
+   （缺省不写 key，老配置不改）；`docs/design-curtain-invert.md`。
 3. **扫描网关设备**：只读扫描网关已接入的 Zigbee 子设备。扫描源 = `KnxService.loadModules`
    的 Zigbee 名单（带 `type` / 默认名）∪ `subdev_query` 在线列表 ∪ `options.devices` 里已配置的 cid
    （两个来源无响应都会重试 3 次，总预算约 60 秒）→ 读每个 cid 的 dps：
@@ -97,6 +101,7 @@ zsh_bridge 是一个 **Home Assistant 自定义集成**（HACS 可装，`custom_
 | [`docs/design-monitor.md`](docs/design-monitor.md) | Options「实时监测」按开关找通道设计：64 条 U 验收 |
 | [`docs/design-monitor-fast.md`](docs/design-monitor-fast.md) | 实时监测「更快看到结果」：时长可选 + 变化后 3 秒早停设计：56 条 U 验收 |
 | [`docs/design-device-grouping.md`](docs/design-device-grouping.md) | 设备与网关一致：按物理模块合并（46→21 设备）设计：50 条 U 验收 |
+| [`docs/design-curtain-invert.md`](docs/design-curtain-invert.md) | 窗帘「开合反向」per-device invert 选项设计：48 条 U 验收 |
 | [`docs/acceptance.md`](docs/acceptance.md) | HA 集成最终验收记录（历史，基线 `fd45768`） |
 | [`docs/acceptance-discovery.md`](docs/acceptance-discovery.md) | 扫描功能最终验收记录（历史，基线 `591723e`） |
 | [`docs/acceptance-scan2.md`](docs/acceptance-scan2.md) | loadModules 补全扫描最终验收记录（54 条 T） |
@@ -124,7 +129,7 @@ zsh_bridge/                           # 仓库根（GitHub liwenjia6013/zsh_brid
 │   ├── translations/{en.json,zh-Hans.json}
 │   └── brand/{icon.png,icon@2x.png}  # HA 本地品牌图标
 ├── docs/                             # design / acceptance / test-report / config.example.yaml
-└── tests/                            # pytest + HA hass fixture（237 项）
+└── tests/                            # pytest + HA hass fixture（261 项）
     ├── conftest.py  fakes.py  pytest.ini  README.md
     └── test_*.py
 ```
@@ -135,7 +140,7 @@ zsh_bridge/                           # 仓库根（GitHub liwenjia6013/zsh_brid
 # 依赖：/tmp/ha_test_venv（Python 3.14.11（重建后）+ homeassistant 2026.8.3 +
 # pytest-homeassistant-custom-component 0.13.357 + pytest 9.0.3 + tinytuya==1.22.0）
 /tmp/ha_test_venv/bin/python -m pytest -q tests
-# 237 passed
+# 261 passed
 ```
 
 ## 已验证

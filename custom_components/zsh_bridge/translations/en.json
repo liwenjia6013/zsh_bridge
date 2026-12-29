@@ -152,13 +152,15 @@
           "knx_yaml": "KNX map (YAML)",
           "cid": "Zigbee node id (cid)",
           "dp": "dp",
+          "invert": "Reverse open/close (curtain)",
           "delete_device": "Delete this device"
         },
         "data_description": {
           "knx_yaml": "DP → address and type. type: 0 switch · 1 enum · 2 number. Address form 12/1/0.",
           "delete_device": "Tick to go to a confirmation step.",
           "state_dp": "KNX: must be a key of the map; Zigbee: defaults to dp.",
-          "temp_dp": "Optional; must be a key of the KNX map."
+          "temp_dp": "Optional; must be a key of the KNX map.",
+          "invert": "When on: Open sends close and Close sends open, and the open/closed state is inverted too. Stop is unchanged. Curtain only."
         }
       },
       "device_transport_confirm": {

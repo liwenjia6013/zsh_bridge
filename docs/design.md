@@ -360,6 +360,10 @@ DeviceInfo(
 - 读 `state[state_dp]`（dp=1）：`open` → 打开；`close`/false → 关闭；`stop` → 保持最近一次状态（不编造位置）。不提供 `current_cover_position`/tilt（没有位置反馈）。
 - 服务：`cover.open_cover` → `set_dp(cid, dp, "open")`；`close_cover` → `"close"`；`stop_cover` → `"stop"`。
 - 经 KNX 的 curtain 理论上也可配置，但配置示例中 curtain 是 Zigbee；设计不排除。
+- **开合反向（per-device `invert`，默认关；见 `docs/design-curtain-invert.md`）**：`device["invert"]` 为 true 时
+  `open_cover` 发 `set_dp(cid, dp, "close")`、`close_cover` 发 `"open"`、`stop_cover` 仍 `"stop"`；
+  `is_closed` 先按上表原语义算出 `closed` 再取反（`stop` 直接返回已按 invert 计算过的 `_last_is_closed`，不二次翻转）。
+  `invert` 缺省/false 与上表原行为一致；只在 cover 实体层处理，不改 coordinator 的 dp1 原值映射 / 无 position。
 
 ### 6.4 `state` 值怎么读（沿用旧 core 语义）
 
@@ -443,6 +447,12 @@ HA 的标准服务已经覆盖控制（`climate.*` / `fan.*` / `light.*` / `cove
   - 不接受空的 `knx`；DP 键需数字字符串；DP 不重复；addr 需 `^\d+/\d+/\d+$`；type ∈ {0,1,2}。
 
 **Zigbee 表单**：`cid`（必填）`dp`（必填，数字字符串）`state_dp`（默认 = dp）`temp_dp` / `temp_min` / `temp_max`（可选，规则同上）。
+
+**窗帘字段**：`type == curtain` 的 `device_edit` 表单（KNX / Zigbee 都一样）在 `delete_device` 前多一个
+`invert`（BooleanSelector，label `开合反向（窗帘）`，默认 `bool(dev.get("invert"))`）；非 curtain schema 完全没有该字段。
+`invert` 只对 `type=="curtain"` 生效，canonical 只在 `invert: true` 时写入该 device dict（false/缺省不写 key）；
+`normalize_device` 只认 bool True 并丢弃非 curtain 的 invert；`curtain→其它` 同次提交丢弃、`其它→curtain` 同次提交默认关
+（保存后再编辑才出现 checkbox）。
 
 **校验文案（options 表单字段 errors）**
 
